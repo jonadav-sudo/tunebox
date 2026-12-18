@@ -12,6 +12,8 @@ The app is a static site - any static file server works, e.g. `python -m http.se
 
 > A server is needed because the app uses ES modules and a service worker; opening `index.html` directly from disk won't work.
 
+📱 **Per-device instructions (iPhone, Android, Windows, macOS, Linux): see [SETUP.md](SETUP.md).**
+
 ### Install it like an app
 
 - **Desktop (Edge/Chrome):** click the install icon in the address bar → TuneBox gets its own window and works offline.
@@ -75,6 +77,7 @@ sw.js                 service worker (offline app shell)
 manifest.webmanifest  PWA manifest
 server.js             tiny dev server (node server.js)
 start.cmd             Windows launcher
+SETUP.md              setup guide for every device (iOS, Android, Windows, macOS, Linux)
 ```
 
 Enjoy your music. 🎵
