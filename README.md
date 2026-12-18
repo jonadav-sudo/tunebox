@@ -39,8 +39,9 @@ Then on GitHub: **Settings → Pages → Deploy from a branch → `main` / (root
 | Feature | Notes |
 |---|---|
 | Local library | Drop in MP3, M4A, FLAC, OGG, WAV, OPUS, AAC… Stored in your browser (IndexedDB), so it survives restarts and plays offline. Titles/artists/albums/cover art are read from ID3 tags. |
+| Video converter | Drop in MP4/MOV/WebM video files - the audio track is extracted and added to your library as a WAV file. |
 | Internet radio | ~27 curated free stations (SomaFM, Radio Paradise, KEXP, Radio Swiss, WQXR, NPR…) plus your own stream URLs. |
-| YouTube | Official YouTube embed player. The main search box also searches YouTube inline. Search works without a key via community mirrors (may be flaky), or paste a link directly. Optionally add your own free YouTube Data API key for reliable search. |
+| YouTube | Official YouTube embed player. The main search box searches YouTube inline, and the YouTube tab previews results live while you type. Search works without a key via community mirrors (may be flaky), or paste a link directly. Optionally add your own free YouTube Data API key for reliable search. |
 | Equalizer | 10 bands, presets, remembered between sessions (applies to local files). |
 | Sleep timer | 15/30/45/60 min or end-of-track, with a 15-second fade-out. |
 | Playback speed | 0.5× - 2× for local files and YouTube. |

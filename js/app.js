@@ -221,22 +221,76 @@ function playlistPicker(trackId) {
 
 /* ================= import ================= */
 
+let decodeCtx = null;
+function getDecodeCtx() {
+  if (!decodeCtx) decodeCtx = new (window.AudioContext || window.webkitAudioContext)();
+  return decodeCtx;
+}
+
+function isVideoFile(f) {
+  return /\.(mp4|m4v|mov|webm|mkv)$/i.test(f.name) || (f.type || '').startsWith('video/');
+}
+
+function encodeWav(audioBuf) {
+  const numCh = Math.min(2, audioBuf.numberOfChannels);
+  const sr = audioBuf.sampleRate;
+  const len = audioBuf.length;
+  const blockAlign = numCh * 2;
+  const dataSize = len * blockAlign;
+  const arr = new ArrayBuffer(44 + dataSize);
+  const dv = new DataView(arr);
+  const wstr = (o, s) => { for (let i = 0; i < s.length; i++) dv.setUint8(o + i, s.charCodeAt(i)); };
+  wstr(0, 'RIFF'); dv.setUint32(4, 36 + dataSize, true); wstr(8, 'WAVE');
+  wstr(12, 'fmt '); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, numCh, true);
+  dv.setUint32(24, sr, true); dv.setUint32(28, sr * blockAlign, true); dv.setUint16(32, blockAlign, true); dv.setUint16(34, 16, true);
+  wstr(36, 'data'); dv.setUint32(40, dataSize, true);
+  const chans = [];
+  for (let c = 0; c < numCh; c++) chans.push(audioBuf.getChannelData(c));
+  let off = 44;
+  for (let i = 0; i < len; i++) {
+    for (let c = 0; c < numCh; c++) {
+      const s = Math.max(-1, Math.min(1, chans[c][i]));
+      dv.setInt16(off, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+      off += 2;
+    }
+  }
+  return arr;
+}
+
+/** Extract the audio track of a video file (MP4/MOV/WebM/…) and return it as a WAV File. */
+async function convertVideoToAudio(file) {
+  const buf = await file.arrayBuffer();
+  const audioBuf = await getDecodeCtx().decodeAudioData(buf);
+  const wav = encodeWav(audioBuf);
+  const base = file.name.replace(/\.[^.]+$/, '');
+  return new File([wav], base + '.wav', { type: 'audio/wav' });
+}
+
 async function importFiles(fileList) {
   const files = [...fileList];
-  const audioFiles = files.filter(isAudioFile);
+  const mediaFiles = files.filter((f) => isAudioFile(f) || isVideoFile(f));
   const lrcFiles = files.filter((f) => /\.lrc$/i.test(f.name));
-  if (!audioFiles.length && !lrcFiles.length) return toast('No supported audio files found.');
+  if (!mediaFiles.length && !lrcFiles.length) return toast('No supported audio or video files found.');
 
   let added = 0;
   let skipped = 0;
   const matchedLrc = new Set();
-  for (let i = 0; i < audioFiles.length; i++) {
-    const f = audioFiles[i];
-    if (audioFiles.length > 1) toast(`Importing ${i + 1}/${audioFiles.length}: ${f.name}`);
-    if (state.tracks.some((t) => t.fileName === f.name && t.size === f.size)) { skipped++; continue; }
-    const tags = await parseTags(f);
-    const fb = parseFilename(f.name);
-    const duration = await getDuration(f);
+  for (let i = 0; i < mediaFiles.length; i++) {
+    const f = mediaFiles[i];
+    if (state.tracks.some((t) => (t.sourceName || t.fileName) === f.name)) { skipped++; continue; }
+    if (mediaFiles.length > 1 || isVideoFile(f)) toast(`${isVideoFile(f) ? 'Converting' : 'Importing'} ${i + 1}/${mediaFiles.length}: ${f.name}`);
+    let src = f;
+    if (isVideoFile(f)) {
+      try {
+        src = await convertVideoToAudio(f);
+      } catch {
+        toast(`Could not convert “${f.name}” - no readable audio track?`);
+        continue;
+      }
+    }
+    const tags = await parseTags(src);
+    const fb = parseFilename(src.name);
+    const duration = await getDuration(src);
     const base = f.name.replace(/\.[^.]+$/, '').toLowerCase();
     let lrc = pendingLrc.get(base) || '';
     const lrcFile = lrcFiles.find((l) => l.name.replace(/\.lrc$/i, '').toLowerCase() === base);
@@ -246,16 +300,17 @@ async function importFiles(fileList) {
       matchedLrc.add(lrcFile.name);
     }
     const rec = {
-      title: tags.title || fb.title || f.name,
+      title: tags.title || fb.title || src.name,
       artist: tags.artist || fb.artist || '',
       album: tags.album || '',
       genre: tags.genre || '',
       year: tags.year || '',
-      fileName: f.name,
-      size: f.size,
+      fileName: src.name,
+      sourceName: f.name,
+      size: src.size,
       duration,
       addedAt: Date.now(),
-      file: f,
+      file: src,
       cover: tags.cover || null,
       lyrics: tags.lyrics || '',
       lrc,
@@ -282,7 +337,7 @@ function importViaInput(folder = false) {
   const input = document.createElement('input');
   input.type = 'file';
   input.multiple = true;
-  input.accept = 'audio/*,.mp3,.m4a,.flac,.ogg,.wav,.opus,.aac,.lrc';
+  input.accept = 'audio/*,video/mp4,video/quicktime,video/webm,.mp3,.m4a,.flac,.ogg,.wav,.opus,.aac,.lrc,.mp4,.m4v,.mov,.webm';
   if (folder) input.webkitdirectory = true;
   input.onchange = () => { if (input.files?.length) importFiles(input.files); };
   input.click();
@@ -340,10 +395,10 @@ function viewLibrary() {
         ${list.length ? `<button class="btn" data-action="shuffle-all">${icon('dice')}Shuffle all</button>` : ''}
       </div>
     </div>
-    <div class="dropzone" id="dropzone">
+    <div class="dropzone ${state.tracks.length ? 'compact' : ''}" id="dropzone">
       ${icon('upload')}
-      <h3>Drop music here</h3>
-      <p>MP3, M4A, FLAC, OGG, WAV, OPUS … and .lrc lyrics files. Everything stays on your device.</p>
+      <h3>Drop music or video here</h3>
+      <p>MP3, M4A, FLAC, OGG, WAV, OPUS … and .lrc lyrics files. MP4/MOV/WebM videos are converted to audio automatically. Everything stays on your device.</p>
       <button class="btn primary" data-action="import-files">${icon('plus')}Choose files</button>
     </div>
     ${pls.length ? `<h3 style="margin:6px 0 10px">Playlists</h3>${pls.map((p) => `
@@ -457,11 +512,11 @@ function viewYoutube() {
   return `
     <div class="view-head"><span class="title">Watch &amp; listen · the embed below is YouTube's official player</span></div>
     <div class="search-big">
-      <input id="ytSearchInput" placeholder="Search YouTube…" value="${esc(state.ytQuery)}">
+      <input id="ytSearchInput" placeholder="Search YouTube… (results preview live)" value="${esc(state.ytQuery)}">
       <button class="btn primary" data-action="yt-search">${icon('search')}Search</button>
     </div>
     ${keyRow}
-    <div class="yt-results">${state.ytResults.map(ytCard).join('')}</div>
+    <div class="yt-results" id="ytResults">${state.ytResults.map(ytCard).join('')}</div>
     ${state.ytSearched && !state.ytResults.length ? emptyBox('search', 'No results') : ''}
     <div class="search-big" style="margin-top:18px">
       <input id="ytLinkInput" placeholder="Or paste a YouTube link / video ID…">
@@ -567,6 +622,9 @@ function render() {
   $('#searchWrap').classList.toggle('hidden', !showSearch);
   $('#searchInput').placeholder = state.view === 'radio' ? 'Search stations…' : 'Search your library…';
   $('#ytDock').classList.toggle('offscreen', state.view !== 'youtube');
+  if (!yt.player) {
+    $('#ytHost').innerHTML = `<div class="yt-placeholder">${icon('youtube')}<span>Search or paste a link to start a video</span></div>`;
+  }
   const view = $('#view');
   view.dataset.view = state.view;
   view.innerHTML = viewHtml();
@@ -581,7 +639,7 @@ function bindView() {
   const ytSearch = $('#ytSearchInput');
   if (ytSearch) {
     ytSearch.onkeydown = (e) => { if (e.key === 'Enter') doYtSearch(); };
-    ytSearch.oninput = () => { state.ytQuery = ytSearch.value; };
+    ytSearch.oninput = () => { state.ytQuery = ytSearch.value; scheduleYtLiveSearch(); };
   }
   const ytLink = $('#ytLinkInput');
   if (ytLink) ytLink.onkeydown = (e) => { if (e.key === 'Enter') playYtLink(); };
@@ -680,9 +738,49 @@ async function doYtSearch() {
   try {
     state.ytResults = state.ytKey ? await searchVideos(q, state.ytKey) : await searchVideosKeyless(q);
     state.ytSearched = true;
+    ytInlineCache.set(q.toLowerCase(), state.ytResults);
     if (state.view === 'youtube') render();
   } catch (e) {
     toast(e.message);
+  }
+}
+
+/* Live preview: as you type in the YouTube search, results update in place (input keeps focus). */
+let ytLiveTimer = null;
+let ytLiveSeq = 0;
+
+function scheduleYtLiveSearch() {
+  clearTimeout(ytLiveTimer);
+  if (state.ytQuery.trim().length < 2) return;
+  ytLiveTimer = setTimeout(runYtLiveSearch, 550);
+}
+
+async function runYtLiveSearch() {
+  const q = state.ytQuery.trim();
+  const box = $('#ytResults');
+  if (q.length < 2 || !box) return;
+  const seq = ++ytLiveSeq;
+  const cached = ytInlineCache.get(q.toLowerCase());
+  if (cached) {
+    state.ytResults = cached;
+    state.ytSearched = true;
+    box.innerHTML = cached.length ? cached.map(ytCard).join('') : '';
+    return;
+  }
+  box.innerHTML = `<div class="yt-inline-status">Searching YouTube…</div>`;
+  try {
+    const results = state.ytKey ? await searchVideos(q, state.ytKey) : await searchVideosKeyless(q);
+    if (seq !== ytLiveSeq) return;
+    state.ytResults = results;
+    state.ytSearched = true;
+    ytInlineCache.set(q.toLowerCase(), results);
+    if (ytInlineCache.size > 80) ytInlineCache.delete(ytInlineCache.keys().next().value);
+    const el = $('#ytResults');
+    if (el) el.innerHTML = results.length ? results.map(ytCard).join('') : `<div class="yt-inline-status">No results.</div>`;
+  } catch (e) {
+    if (seq !== ytLiveSeq) return;
+    const el = $('#ytResults');
+    if (el) el.innerHTML = `<div class="yt-inline-status">${esc(e.message)}</div>`;
   }
 }
 
