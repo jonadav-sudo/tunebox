@@ -149,6 +149,86 @@ function playlistTracks(pl) {
   return pl ? pl.trackIds.map((id) => state.tracks.find((t) => t.id === id)).filter(Boolean) : [];
 }
 
+/* ================= context menu ================= */
+
+function showMenu(x, y, items) {
+  document.querySelector('.ctx-menu')?.remove();
+  const menu = document.createElement('div');
+  menu.className = 'ctx-menu';
+  menu.innerHTML = items.map((it, i) => it === 'sep'
+    ? '<div class="ctx-sep"></div>'
+    : `<button class="ctx-item ${it.danger ? 'danger' : ''}" data-mi="${i}">${icon(it.icon)}<span>${esc(it.label)}</span></button>`).join('');
+  document.body.appendChild(menu);
+  const openedAt = Date.now();
+  const r = menu.getBoundingClientRect();
+  menu.style.left = Math.max(8, Math.min(x, innerWidth - r.width - 8)) + 'px';
+  menu.style.top = Math.max(8, Math.min(y, innerHeight - r.height - 8)) + 'px';
+  const close = () => {
+    menu.remove();
+    document.removeEventListener('click', outside, true);
+    document.removeEventListener('keydown', escKey);
+  };
+  const outside = (e) => { if (!menu.contains(e.target)) close(); };
+  const escKey = (e) => { if (e.key === 'Escape') close(); };
+  menu.querySelectorAll('[data-mi]').forEach((b) => {
+    b.onclick = () => {
+      if (Date.now() - openedAt < 350) return; // ignore the synthetic click right after a long-press
+      const it = items[Number(b.dataset.mi)];
+      close();
+      it.onClick();
+    };
+  });
+  setTimeout(() => {
+    document.addEventListener('click', outside, true);
+    document.addEventListener('keydown', escKey);
+  }, 0);
+}
+
+function trackMenu(track, x, y, mode) {
+  const fav = state.favorites.has(track.id);
+  const listForContext = () => state.view === 'playlist'
+    ? playlistTracks(playlistById(state.playlistId))
+    : state.view === 'favorites'
+      ? sortedTracks(state.tracks.filter((t) => state.favorites.has(t.id)))
+      : filteredLibrary();
+  const items = [
+    { label: 'Play now', icon: 'play', onClick: () => { const l = listForContext(); playTrackFromList(track, l.length ? l : [track]); } },
+    { label: 'Play next', icon: 'next', onClick: () => { player.playNextUp([localItem(track)]); toast('Will play next.'); } },
+    { label: 'Add to queue', icon: 'queue', onClick: () => { player.enqueue([localItem(track)]); toast('Added to queue.'); } },
+    { label: fav ? 'Remove from favorites' : 'Add to favorites', icon: fav ? 'heart-fill' : 'heart', onClick: () => toggleFavorite(track.id) },
+    { label: 'Add to playlist', icon: 'plus', onClick: () => playlistPicker(track.id) },
+    { label: 'Download', icon: 'download', onClick: () => { saveFileToDisk(track.file, track.fileName || `${track.title}.mp3`); toast(`Downloading “${track.title}”…`); } },
+    'sep',
+  ];
+  if (mode === 'playlist') {
+    items.push({ label: 'Remove from playlist', icon: 'close', onClick: () => removeFromPlaylist(track.id) });
+    items.push({ label: 'Move up', icon: 'prev', onClick: () => movePlTrack(track.id, -1) });
+    items.push({ label: 'Move down', icon: 'next', onClick: () => movePlTrack(track.id, 1) });
+  } else {
+    items.push({ label: 'Delete from library', icon: 'trash', danger: true, onClick: () => deleteTrackById(track.id) });
+  }
+  showMenu(x, y, items);
+}
+
+async function removeFromPlaylist(trackId) {
+  const pl = playlistById(state.playlistId);
+  if (!pl) return;
+  pl.trackIds = pl.trackIds.filter((x) => x !== trackId);
+  await putPlaylist(pl);
+  render();
+}
+
+async function movePlTrack(trackId, dir) {
+  const pl = playlistById(state.playlistId);
+  if (!pl) return;
+  const i = pl.trackIds.indexOf(trackId);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= pl.trackIds.length) return;
+  [pl.trackIds[i], pl.trackIds[j]] = [pl.trackIds[j], pl.trackIds[i]];
+  await putPlaylist(pl);
+  render();
+}
+
 /* ================= modals ================= */
 
 function showModal(html) {
@@ -359,7 +439,7 @@ function trackRow(track, idx, mode = 'library') {
        <button class="icon-btn t-add" data-action="addpl" data-id="${track.id}" title="Add to playlist">${icon('plus')}</button>
        <button class="icon-btn t-add" data-action="save" data-id="${track.id}" title="Download original file">${icon('download')}</button>
        <button class="icon-btn" data-action="del" data-id="${track.id}" title="Delete from library">${icon('trash')}</button>`;
-  return `<div class="track ${isCurrent ? 'playing' : ''}" data-action="play" data-id="${track.id}">
+  return `<div class="track ${isCurrent ? 'playing' : ''}" data-action="menu" data-id="${track.id}">
     <span class="idx">${isCurrent ? icon('eq') : idx + 1}</span>
     <div class="t-cover">${cover ? `<img src="${cover}" alt="">` : icon('music')}</div>
     <div class="t-main">
@@ -813,20 +893,15 @@ function playTrackFromList(track, list) {
   player.playList(items, idx);
 }
 
-async function handleViewAction(action, el) {
+async function handleViewAction(action, el, e = null) {
   const idAttr = el.dataset.id;
   const id = idAttr != null && /^\d+$/.test(idAttr) ? Number(idAttr) : idAttr;
 
   switch (action) {
-    case 'play': {
+    case 'menu': {
       const track = state.tracks.find((t) => t.id === id);
       if (!track) return;
-      const list = state.view === 'playlist'
-        ? playlistTracks(playlistById(state.playlistId))
-        : state.view === 'favorites'
-          ? sortedTracks(state.tracks.filter((t) => state.favorites.has(t.id)))
-          : filteredLibrary();
-      playTrackFromList(track, list.length ? list : [track]);
+      trackMenu(track, e?.clientX ?? innerWidth / 2, e?.clientY ?? innerHeight / 2, state.view === 'playlist' ? 'playlist' : 'library');
       break;
     }
     case 'queue': {
@@ -1338,6 +1413,7 @@ async function checkForUpdates() {
 /* ================= init ================= */
 
 async function init() {
+  let suppressClick = false;
   const localEl = $('#audioLocal');
   const radioEl = $('#audioRadio');
   eq = new Equalizer(localEl);
@@ -1369,10 +1445,47 @@ async function init() {
 
   // view delegation
   $('#view').addEventListener('click', (e) => {
+    if (suppressClick) { suppressClick = false; return; }
     const el = e.target.closest('[data-action]');
     if (!el || !$('#view').contains(el)) return;
-    handleViewAction(el.dataset.action, el);
+    handleViewAction(el.dataset.action, el, e);
   });
+  $('#view').addEventListener('contextmenu', (e) => {
+    const row = e.target.closest('.track');
+    if (!row) return;
+    e.preventDefault();
+    const track = state.tracks.find((t) => t.id === Number(row.dataset.id));
+    if (track) trackMenu(track, e.clientX, e.clientY, state.view === 'playlist' ? 'playlist' : 'library');
+  });
+
+  // press & hold on touch screens opens the same menu
+  let pressTimer = null;
+  let pressStart = null;
+  const cancelPress = () => { clearTimeout(pressTimer); pressTimer = null; pressStart = null; };
+  $('#view').addEventListener('touchstart', (e) => {
+    if (e.touches.length !== 1) return;
+    const row = e.target.closest('.track');
+    if (!row) return;
+    pressStart = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    clearTimeout(pressTimer);
+    pressTimer = setTimeout(() => {
+      pressTimer = null;
+      suppressClick = true;
+      setTimeout(() => { suppressClick = false; }, 500);
+      const track = state.tracks.find((t) => t.id === Number(row.dataset.id));
+      if (track) {
+        if (navigator.vibrate) navigator.vibrate(14);
+        trackMenu(track, pressStart.x, pressStart.y, state.view === 'playlist' ? 'playlist' : 'library');
+      }
+    }, 480);
+  }, { passive: true });
+  $('#view').addEventListener('touchmove', (e) => {
+    if (!pressStart || !pressTimer) return;
+    const t = e.touches[0];
+    if (Math.hypot(t.clientX - pressStart.x, t.clientY - pressStart.y) > 12) cancelPress();
+  }, { passive: true });
+  $('#view').addEventListener('touchend', cancelPress);
+  $('#view').addEventListener('touchcancel', cancelPress);
 
   wirePlayerBar();
   wirePlayerEvents();
