@@ -33,7 +33,6 @@ let ytInlineTimer = null;
 
 const coverCache = new Map();
 const pendingLrc = new Map();
-const APP_VERSION = '1.1.0';
 
 let eq;
 let yt;
@@ -512,7 +511,7 @@ function viewYoutube() {
   return `
     <div class="view-head"><span class="title">Watch &amp; listen · the embed below is YouTube's official player</span></div>
     <div class="search-big">
-      <input id="ytSearchInput" placeholder="Search YouTube… (results preview live)" value="${esc(state.ytQuery)}">
+      <input id="ytSearchInput" placeholder="Search YouTube…" value="${esc(state.ytQuery)}">
       <button class="btn primary" data-action="yt-search">${icon('search')}Search</button>
     </div>
     ${keyRow}
@@ -596,7 +595,7 @@ function viewSettings() {
         <p>Local music is stored in your browser (IndexedDB) and plays offline. Radio needs internet; YouTube needs internet.</p>
         <p>Keyboard: <kbd>Space</kbd> play/pause · <kbd>←</kbd>/<kbd>→</kbd> seek · <kbd>↑</kbd>/<kbd>↓</kbd> volume · <kbd>N</kbd>/<kbd>P</kbd> next/previous · <kbd>/</kbd> search</p>
         <div class="row">
-          <span>TuneBox v${APP_VERSION} · updates itself automatically</span>
+          <span>Keep TuneBox up to date</span>
           <button class="btn" data-action="check-update">${icon('repeat')}Check for updates</button>
         </div>
       </div>
