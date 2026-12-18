@@ -504,7 +504,6 @@ function viewYoutube() {
     ? `<p class="hint" style="margin:-6px 0 14px">Using your own YouTube API key. <button class="linklike" data-action="yt-key-remove">Remove key</button></p>`
     : `<div class="yt-keyless">
         ${icon('youtube')}
-        <span>Keyless search uses community mirrors and can be flaky.</span>
         <input id="ytKeyInput" class="text" placeholder="Optional: your YouTube API key" autocomplete="off">
         <button class="btn" data-action="yt-key-save">Save key</button>
       </div>`;
@@ -583,12 +582,13 @@ function viewSettings() {
           <button class="btn danger" data-action="settings-clear-pl">${icon('trash')}Clear playlists</button>
         </div>
       </div>
-      <div class="settings-card">
+      ${state.ytKey ? `<div class="settings-card">
         <h3>YouTube</h3>
-        <p>${state.ytKey ? 'A YouTube API key is saved on this device - search uses the official API.' : 'No API key saved: search uses community mirrors (may be flaky). You can optionally add your own free API key in the YouTube tab.'}</p>
-        ${state.ytKey ? `<button class="btn" data-action="yt-key-remove">Remove key</button>` : ''}
-        <p style="margin-top:10px">Playback always uses YouTube's official embed, so YouTube's own ads can appear there. TuneBox itself shows no ads.</p>
-      </div>
+        <div class="row">
+          <span>API key saved on this device</span>
+          <button class="btn" data-action="yt-key-remove">Remove key</button>
+        </div>
+      </div>` : ''}
       <div class="settings-card">
         <h3>About TuneBox</h3>
         <p>Your private music player. No accounts, no tracking, no ads.</p>
