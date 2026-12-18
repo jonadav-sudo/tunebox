@@ -46,7 +46,7 @@ Then on GitHub: **Settings → Pages → Deploy from a branch → `main` / (root
 | Sleep timer | 15/30/45/60 min or end-of-track, with a 15-second fade-out. |
 | Playback speed | 0.5× - 2× for local files and YouTube. |
 | Lyrics | Synced LRC highlighting, plain text lyrics, or import `.lrc` files next to your songs. |
-| Playlists & favorites | Create playlists, reorder tracks, heart favorites. |
+| Playlists & favorites | Create playlists, reorder tracks, heart favorites - including YouTube videos you save for later. |
 | Downloads | Save any track's original file back to your device, or download a whole playlist at once (great for backups). |
 | Queue | Add to queue, reorder, remove. Shuffle & repeat. |
 | Privacy | Everything stays on your device. The only network requests are radio streams, YouTube, and YouTube search (when you use them). |

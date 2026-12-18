@@ -25,6 +25,7 @@ const state = {
   ytQuery: '',
   ytSearched: false,
   ytInline: { query: '', results: [], loading: false, error: '' },
+  ytFavs: settings.get('ytFavs', []),
 };
 
 const ytInlineCache = new Map();
@@ -33,11 +34,13 @@ let ytInlineTimer = null;
 
 const coverCache = new Map();
 const pendingLrc = new Map();
+const APP_VERSION = '1.2.0';
 
 let eq;
 let yt;
 let player;
 let swReg = null;
+let lastPosUpdate = 0;
 
 /* ================= helpers ================= */
 
@@ -522,13 +525,38 @@ function viewRadio() {
 }
 
 function ytCard(v) {
+  const saved = state.ytFavs.some((f) => f.videoId === v.videoId);
   return `<div class="yt-card" data-action="ytplay" data-id="${esc(v.videoId)}">
-    <img src="${esc(v.thumb || thumbUrl(v.videoId))}" loading="lazy" alt="">
+    <div class="yt-thumb">
+      <img src="${esc(v.thumb || thumbUrl(v.videoId))}" loading="lazy" alt="">
+      <button class="yt-fav ${saved ? 'on' : ''}" data-action="ytfav" data-id="${esc(v.videoId)}" title="${saved ? 'Remove from saved' : 'Save to favorites'}">${icon(saved ? 'heart-fill' : 'heart')}</button>
+    </div>
     <div class="yt-meta">
       <div class="yt-title">${esc(v.title)}</div>
       <div class="yt-chan">${esc(v.channel || '')}</div>
     </div>
   </div>`;
+}
+
+function findYtVideo(id) {
+  return state.ytFavs.find((v) => v.videoId === id)
+    || state.ytResults.find((v) => v.videoId === id)
+    || state.ytInline.results.find((v) => v.videoId === id)
+    || { videoId: id, title: 'YouTube video', channel: '' };
+}
+
+function toggleYtFav(id) {
+  const i = state.ytFavs.findIndex((f) => f.videoId === id);
+  if (i >= 0) {
+    state.ytFavs.splice(i, 1);
+    toast('Removed from saved.');
+  } else {
+    const v = findYtVideo(id);
+    state.ytFavs.unshift({ videoId: id, title: v.title, channel: v.channel, thumb: v.thumb || thumbUrl(id), savedAt: Date.now() });
+    toast('Saved to favorites.');
+  }
+  settings.set('ytFavs', state.ytFavs);
+  render();
 }
 
 /* ---------- inline YouTube search under the library search ---------- */
@@ -605,11 +633,16 @@ function viewYoutube() {
 
 function viewFavorites() {
   const list = sortedTracks(state.tracks.filter((t) => state.favorites.has(t.id)));
+  const ytFavs = state.ytFavs;
   return `
-    <div class="view-head"><span class="title">${list.length} favorite${list.length === 1 ? '' : 's'}</span>
+    <div class="view-head"><span class="title">${list.length} favorite${list.length === 1 ? '' : 's'}${ytFavs.length ? ` · ${ytFavs.length} saved from YouTube` : ''}</span>
       ${list.length ? `<div class="btnrow"><button class="btn" data-action="fav-play">${icon('play')}Play all</button></div>` : ''}
     </div>
-    <div class="tracklist">${list.length ? list.map((t, i) => trackRow(t, i)).join('') : emptyBox('heart', 'No favorites yet', 'Tap the heart on any track.')}</div>
+    ${list.length ? `<div class="tracklist">${list.map((t, i) => trackRow(t, i)).join('')}</div>` : (ytFavs.length ? '' : emptyBox('heart', 'No favorites yet', 'Tap the heart on any track.'))}
+    ${ytFavs.length ? `<div class="yt-inline">
+      <div class="yt-inline-head">${icon('youtube')}<h3>Saved from YouTube</h3></div>
+      <div class="yt-results">${ytFavs.map(ytCard).join('')}</div>
+    </div>` : ''}
     ${inlineYtSection()}`;
 }
 
@@ -675,7 +708,7 @@ function viewSettings() {
         <p>Local music is stored in your browser (IndexedDB) and plays offline. Radio needs internet; YouTube needs internet.</p>
         <p>Keyboard: <kbd>Space</kbd> play/pause · <kbd>←</kbd>/<kbd>→</kbd> seek · <kbd>↑</kbd>/<kbd>↓</kbd> volume · <kbd>N</kbd>/<kbd>P</kbd> next/previous · <kbd>/</kbd> search</p>
         <div class="row">
-          <span>Keep TuneBox up to date</span>
+          <span>TuneBox v${APP_VERSION}</span>
           <button class="btn" data-action="check-update">${icon('repeat')}Check for updates</button>
         </div>
       </div>
@@ -979,11 +1012,12 @@ async function handleViewAction(action, el, e = null) {
       break;
     }
     case 'ytplay': {
-      const v = state.ytResults.find((r) => r.videoId === id)
-        || state.ytInline.results.find((r) => r.videoId === id)
-        || { videoId: id, title: 'YouTube video', channel: '' };
-      player.playList([youtubeItem(v)]);
+      player.playList([youtubeItem(findYtVideo(id))]);
       render();
+      break;
+    }
+    case 'ytfav': {
+      toggleYtFav(id);
       break;
     }
     case 'yt-search': doYtSearch(); break;
@@ -1101,6 +1135,15 @@ function updateMediaSession(it) {
       album: it.kind === 'local' ? it.track.album || '' : '',
       artwork,
     });
+  } catch { /* ignore */ }
+}
+
+function updatePositionState() {
+  if (!('mediaSession' in navigator) || !navigator.mediaSession.setPositionState) return;
+  const d = player.getDuration();
+  if (!d || !isFinite(d)) return;
+  try {
+    navigator.mediaSession.setPositionState({ duration: d, position: Math.min(player.getTime(), d), playbackRate: player.rate || 1 });
   } catch { /* ignore */ }
 }
 
@@ -1323,7 +1366,15 @@ function wirePlayerEvents() {
     if (!$('#queuePanel').classList.contains('hidden')) renderQueue();
     if (state.view === 'radio') render();
   });
-  player.on('time', () => { updateProgress(); updateLyricHighlight(); });
+  player.on('time', () => {
+    updateProgress();
+    updateLyricHighlight();
+    const now = Date.now();
+    if (now - lastPosUpdate > 4000) {
+      lastPosUpdate = now;
+      updatePositionState();
+    }
+  });
   player.on('queuechange', () => { if (!$('#queuePanel').classList.contains('hidden')) renderQueue(); });
   player.on('rate', (r) => { $('#btnSpeed').textContent = `${r}×`; });
   player.on('shuffle', (s) => { $('#btnShuffle').classList.toggle('on', s); });
@@ -1426,6 +1477,7 @@ async function init() {
   // nav
   $$('#mainNav > .navbtn').forEach((b) => { b.onclick = () => setView(b.dataset.view); });
   $('#sidebar .sidebar-footer .navbtn').onclick = () => setView('settings');
+  $('#versionMark').textContent = 'v' + APP_VERSION;
   $('#newPlaylistBtn').onclick = async () => {
     const name = await promptModal('New playlist');
     if (!name) return;
@@ -1502,12 +1554,15 @@ async function init() {
   setPlayIcon(false);
 
   if ('mediaSession' in navigator) {
-    try {
-      navigator.mediaSession.setActionHandler('play', () => player.play());
-      navigator.mediaSession.setActionHandler('pause', () => player.pause());
-      navigator.mediaSession.setActionHandler('previoustrack', () => player.prev());
-      navigator.mediaSession.setActionHandler('nexttrack', () => player.next(false));
-    } catch { /* ignore */ }
+    const msSet = (name, fn) => { try { navigator.mediaSession.setActionHandler(name, fn); } catch { /* unsupported action */ } };
+    msSet('play', () => player.play());
+    msSet('pause', () => player.pause());
+    msSet('previoustrack', () => player.prev());
+    msSet('nexttrack', () => player.next(false));
+    msSet('seekbackward', (d) => player.seek(Math.max(0, player.getTime() - (d?.seekOffset || 10))));
+    msSet('seekforward', (d) => player.seek(player.getTime() + (d?.seekOffset || 10)));
+    msSet('seekto', (d) => { if (typeof d?.seekTime === 'number') player.seek(d.seekTime); });
+    msSet('stop', () => player.pause());
   }
 
   renderNav();
