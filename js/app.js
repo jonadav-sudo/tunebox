@@ -154,7 +154,8 @@ function playlistTracks(pl) {
 
 /* ================= context menu ================= */
 
-function showMenu(x, y, items) {
+function showMenu(x, y, items, opts = {}) {
+  const guardMs = opts.guardMs || 0; // touch menus ignore the tap that opened them
   document.querySelector('.ctx-menu')?.remove();
   const menu = document.createElement('div');
   menu.className = 'ctx-menu';
@@ -175,7 +176,7 @@ function showMenu(x, y, items) {
   const escKey = (e) => { if (e.key === 'Escape') close(); };
   menu.querySelectorAll('[data-mi]').forEach((b) => {
     b.onclick = () => {
-      if (Date.now() - openedAt < 350) return; // ignore the synthetic click right after a long-press
+      if (guardMs && Date.now() - openedAt < guardMs) return;
       const it = items[Number(b.dataset.mi)];
       close();
       it.onClick();
@@ -187,7 +188,7 @@ function showMenu(x, y, items) {
   }, 0);
 }
 
-function trackMenu(track, x, y, mode) {
+function trackMenu(track, x, y, mode, opts = {}) {
   const fav = state.favorites.has(track.id);
   const listForContext = () => state.view === 'playlist'
     ? playlistTracks(playlistById(state.playlistId))
@@ -210,7 +211,7 @@ function trackMenu(track, x, y, mode) {
   } else {
     items.push({ label: 'Delete from library', icon: 'trash', danger: true, onClick: () => deleteTrackById(track.id) });
   }
-  showMenu(x, y, items);
+  showMenu(x, y, items, opts);
 }
 
 async function removeFromPlaylist(trackId) {
@@ -1527,7 +1528,7 @@ async function init() {
       const track = state.tracks.find((t) => t.id === Number(row.dataset.id));
       if (track) {
         if (navigator.vibrate) navigator.vibrate(14);
-        trackMenu(track, pressStart.x, pressStart.y, state.view === 'playlist' ? 'playlist' : 'library');
+        trackMenu(track, pressStart.x, pressStart.y, state.view === 'playlist' ? 'playlist' : 'library', { guardMs: 350 });
       }
     }, 480);
   }, { passive: true });
