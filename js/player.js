@@ -47,12 +47,7 @@ export class Player {
     this.sleepTimer = null;
     this.fadeFactor = 1;
 
-    this.local.addEventListener('timeupdate', () => this.emit('time'));
-    this.local.addEventListener('durationchange', () => this.emit('time'));
-    this.local.addEventListener('ended', () => this.handleEnded());
-    this.local.addEventListener('error', () => {
-      if (this.current?.kind === 'local' && this.local.getAttribute('src') && this.local.error) this.emit('error', 'Could not play this file.');
-    });
+    this.bindLocal(localEl);
     this.radio.addEventListener('error', () => {
       if (this.current?.kind === 'radio' && this.radio.getAttribute('src') && this.radio.error) this.emit('error', 'Radio stream unavailable.');
     });
@@ -69,6 +64,46 @@ export class Player {
     };
 
     this.applyVolume();
+  }
+
+  bindLocal(el) {
+    el.addEventListener('timeupdate', () => this.emit('time'));
+    el.addEventListener('durationchange', () => this.emit('time'));
+    el.addEventListener('ended', () => this.handleEnded());
+    el.addEventListener('error', () => {
+      if (this.current?.kind === 'local' && el.getAttribute('src') && el.error) this.emit('error', 'Could not play this file.');
+    });
+  }
+
+  /**
+   * Replace the <audio> element with a fresh one, preserving the current local
+   * track/position. Needed after the WebAudio EQ route is removed: a media
+   * element source binding is permanent, so only a new element plays directly.
+   */
+  rebuildLocalAudio() {
+    const cur = this.current;
+    const isLocal = cur?.kind === 'local';
+    const old = this.local;
+    const saved = { time: isLocal ? old.currentTime : 0, playing: isLocal && !old.paused };
+    const fresh = document.createElement('audio');
+    fresh.id = 'audioLocal';
+    fresh.preload = 'metadata';
+    fresh.setAttribute('playsinline', '');
+    fresh.preservesPitch = old.preservesPitch;
+    old.replaceWith(fresh);
+    try { old.pause(); old.removeAttribute('src'); old.load(); } catch { /* ignore */ }
+    this.local = fresh;
+    this.bindLocal(fresh);
+    this.applyVolume();
+    if (isLocal && this.currentUrl) {
+      fresh.src = this.currentUrl;
+      fresh.playbackRate = this.rate;
+      fresh.addEventListener('loadedmetadata', () => {
+        try { fresh.currentTime = saved.time; } catch { /* ignore */ }
+        if (saved.playing) fresh.play().catch(() => {});
+      }, { once: true });
+    }
+    return fresh;
   }
 
   on(ev, fn) {
@@ -157,7 +192,7 @@ export class Player {
       this.currentUrl = URL.createObjectURL(it.track.file);
       this.local.src = this.currentUrl;
       this.local.playbackRate = this.rate;
-      this.eq.ensure();
+      if (this.eq.active) this.eq.ensure(); // only route through WebAudio when EQ actually changes the sound
       this.local.play().catch((e) => { this.playing = false; this.emit('state'); this.emit('error', 'Could not play: ' + e.message); });
     } else if (it.kind === 'radio') {
       this.radio.src = it.station.url;
@@ -174,7 +209,7 @@ export class Player {
     const it = this.current;
     if (!it) return;
     this.playing = true;
-    if (it.kind === 'local') { this.eq.ensure(); this.local.play().catch(() => {}); }
+    if (it.kind === 'local') { if (this.eq.active) this.eq.ensure(); this.local.play().catch(() => {}); }
     else if (it.kind === 'radio') this.radio.play().catch(() => {});
     else this.yt.play();
     this.emit('state');

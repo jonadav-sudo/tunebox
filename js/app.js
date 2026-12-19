@@ -26,7 +26,34 @@ const state = {
   ytSearched: false,
   ytInline: { query: '', results: [], loading: false, error: '' },
   ytFavs: settings.get('ytFavs', []),
+  accent: settings.get('accent', '#e5a44a'),
+  theme: settings.get('theme', 'warm'),
+  appIcon: settings.get('appIcon', 'amber'),
 };
+
+export const ACCENTS = [
+  { id: 'amber', label: 'Amber', hex: '#e5a44a' },
+  { id: 'ember', label: 'Ember', hex: '#e0704a' },
+  { id: 'rose', label: 'Rose', hex: '#e4749a' },
+  { id: 'plum', label: 'Plum', hex: '#b684e8' },
+  { id: 'ocean', label: 'Ocean', hex: '#5b9df0' },
+  { id: 'teal', label: 'Teal', hex: '#3fc0aa' },
+  { id: 'moss', label: 'Moss', hex: '#9cba59' },
+  { id: 'gold', label: 'Gold', hex: '#f0c549' },
+];
+
+export const ICON_STYLES = [
+  { id: 'amber', label: 'Amber Note' },
+  { id: 'vinyl', label: 'Vinyl' },
+  { id: 'bars', label: 'Sound Bars' },
+  { id: 'cream', label: 'Cream' },
+];
+
+export const THEMES = [
+  { id: 'warm', label: 'Warm Charcoal' },
+  { id: 'midnight', label: 'Midnight' },
+  { id: 'light', label: 'Daylight' },
+];
 
 const ytInlineCache = new Map();
 let ytInlineSeq = 0;
@@ -34,7 +61,7 @@ let ytInlineTimer = null;
 
 const coverCache = new Map();
 const pendingLrc = new Map();
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.0';
 
 let eq;
 let yt;
@@ -101,6 +128,59 @@ function saveFileToDisk(file, name) {
 
 function saveFavorites() {
   settings.set('favorites', [...state.favorites]);
+}
+
+/* ================= customization ================= */
+
+function parseHex(hex) {
+  let h = String(hex || '').replace('#', '').trim();
+  if (h.length === 3) h = h.split('').map((c) => c + c).join('');
+  if (!/^[0-9a-f]{6}$/i.test(h)) return null;
+  return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+}
+function shadeHex(hex, pct) {
+  const rgb = parseHex(hex);
+  if (!rgb) return hex;
+  const out = rgb.map((c) => {
+    const v = pct < 0 ? c * (1 + pct / 100) : c + (255 - c) * (pct / 100);
+    return Math.round(Math.max(0, Math.min(255, v)));
+  });
+  return '#' + out.map((c) => c.toString(16).padStart(2, '0')).join('');
+}
+function applyAccent(hex) {
+  const rgb = parseHex(hex) || [229, 164, 74];
+  const [r, g, b] = rgb;
+  const root = document.documentElement;
+  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  const glowAlpha = state.theme === 'light' ? 0.10 : 0.07;
+  root.style.setProperty('--accent', hex);
+  root.style.setProperty('--accent-soft', `rgba(${r}, ${g}, ${b}, .14)`);
+  root.style.setProperty('--bg-glow', `rgba(${r}, ${g}, ${b}, ${glowAlpha})`);
+  root.style.setProperty('--accent-ink', lum > 0.58 ? '#1a1308' : '#ffffff');
+  root.style.setProperty('--accent-hover', shadeHex(hex, lum > 0.58 ? -9 : 12));
+}
+function applyTheme(theme) {
+  state.theme = THEMES.some((t) => t.id === theme) ? theme : 'warm';
+  document.documentElement.dataset.theme = state.theme;
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', state.theme === 'light' ? '#f5efe4' : state.theme === 'midnight' ? '#0c1116' : '#111110');
+  applyAccent(state.accent);
+}
+function applyAppIcon(style) {
+  state.appIcon = ICON_STYLES.some((s) => s.id === style) ? style : 'amber';
+  const base = `icons/${state.appIcon}-`;
+  const apple = $('#appleIcon');
+  if (apple) apple.href = base + '180.png';
+  const fav = $('#favicon');
+  if (fav) fav.href = base + '180.png';
+  const brand = $('#brandIcon');
+  if (brand) brand.src = base + '180.png';
+  const manifest = $('#manifestLink');
+  if (manifest) manifest.href = state.appIcon === 'amber' ? 'manifest.webmanifest' : `manifest-${state.appIcon}.webmanifest`;
+}
+function applyCustomization() {
+  applyTheme(state.theme);
+  applyAppIcon(state.appIcon);
 }
 
 function isAudioFile(f) {
@@ -716,18 +796,57 @@ function viewSettings() {
     </div>`;
 }
 
+function viewCustomize() {
+  const accentHex = parseHex(state.accent) ? state.accent : '#e5a44a';
+  return `
+    <div class="settings-grid">
+      <div class="settings-card">
+        <h3>Accent color</h3>
+        <p>Colors the buttons, highlights and glow across the app.</p>
+        <div class="swatches">
+          ${ACCENTS.map((a) => `<button class="swatch ${state.accent.toLowerCase() === a.hex ? 'on' : ''}" data-action="accent" data-hex="${a.hex}" style="--sw:${a.hex}" title="${a.label}" aria-label="${a.label}"></button>`).join('')}
+        </div>
+        <div class="row">
+          <span>Custom color</span>
+          <input type="color" id="accentPicker" value="${accentHex}" aria-label="Custom accent color">
+        </div>
+      </div>
+      <div class="settings-card">
+        <h3>Theme</h3>
+        <div class="theme-opts">
+          ${THEMES.map((t) => `<button class="theme-card ${state.theme === t.id ? 'on' : ''}" data-action="theme" data-theme-id="${t.id}">
+            <span class="theme-prev prev-${t.id}"><i></i><b></b><b></b></span>
+            <span>${t.label}</span>
+          </button>`).join('')}
+        </div>
+      </div>
+      <div class="settings-card">
+        <h3>App icon</h3>
+        <p>Used for the home-screen / desktop icon and the TuneBox logo.</p>
+        <div class="icon-grid">
+          ${ICON_STYLES.map((s) => `<button class="icon-card ${state.appIcon === s.id ? 'on' : ''}" data-action="appicon" data-style="${s.id}">
+            <img src="icons/${s.id}-180.png" alt="" loading="lazy">
+            <span>${s.label}</span>
+          </button>`).join('')}
+        </div>
+        <p class="hint">On iPhone / iPad: after picking a new icon, remove TuneBox from your Home Screen and add it again (Safari → Share → Add to Home Screen) so iOS uses the new artwork.</p>
+      </div>
+    </div>`;
+}
+
 function viewHtml() {
   switch (state.view) {
     case 'radio': return viewRadio();
     case 'youtube': return viewYoutube();
     case 'favorites': return viewFavorites();
+    case 'customize': return viewCustomize();
     case 'settings': return viewSettings();
     case 'playlist': return viewPlaylist();
     default: return viewLibrary();
   }
 }
 
-const VIEW_TITLES = { library: 'Library', radio: 'Radio', youtube: 'YouTube', favorites: 'Favorites', settings: 'Settings', playlist: 'Playlist' };
+const VIEW_TITLES = { library: 'Library', radio: 'Radio', youtube: 'YouTube', favorites: 'Favorites', customize: 'Customize', settings: 'Settings', playlist: 'Playlist' };
 
 function render() {
   $('#viewTitle').textContent = VIEW_TITLES[state.view] || 'TuneBox';
@@ -758,6 +877,17 @@ function bindView() {
   if (ytLink) ytLink.onkeydown = (e) => { if (e.key === 'Enter') playYtLink(); };
   const ytKey = $('#ytKeyInput');
   if (ytKey) ytKey.onkeydown = (e) => { if (e.key === 'Enter') saveYtKey(); };
+
+  const picker = $('#accentPicker');
+  if (picker) {
+    picker.oninput = () => {
+      state.accent = picker.value;
+      settings.set('accent', picker.value);
+      applyAccent(picker.value);
+      $$('#view .swatch').forEach((b) => b.classList.remove('on'));
+    };
+    picker.onchange = () => render();
+  }
 
   const form = $('#customStationForm');
   if (form) {
@@ -1083,6 +1213,28 @@ async function handleViewAction(action, el, e = null) {
       if (list.length) player.playList(list.map(localItem), 0);
       break;
     }
+    case 'accent': {
+      state.accent = el.dataset.hex;
+      settings.set('accent', state.accent);
+      applyAccent(state.accent);
+      render();
+      break;
+    }
+    case 'theme': {
+      state.theme = el.dataset.themeId;
+      settings.set('theme', state.theme);
+      applyCustomization();
+      render();
+      break;
+    }
+    case 'appicon': {
+      state.appIcon = el.dataset.style;
+      settings.set('appIcon', state.appIcon);
+      applyAppIcon(state.appIcon);
+      render();
+      toast('Icon updated.');
+      break;
+    }
     case 'check-update':
       checkForUpdates();
       break;
@@ -1221,6 +1373,18 @@ function updateLyricHighlight() {
   }
 }
 
+function syncEqRouting() {
+  if (eq.active) {
+    if (player.current?.kind === 'local') eq.ensure();
+  } else if (eq.ctx) {
+    // EQ is off/flat again: give the player a fresh <audio> element so playback
+    // goes directly through the browser (keeps iOS background/lock playback alive).
+    player.rebuildLocalAudio();
+    eq.release();
+    eq.setAudioEl(player.local);
+  }
+}
+
 function renderEqBands() {
   $('#eqBands').innerHTML = BANDS.map((f, i) => `
     <div class="eq-band">
@@ -1232,6 +1396,7 @@ function renderEqBands() {
     inp.oninput = () => {
       const i = Number(inp.dataset.band);
       eq.setBand(i, Number(inp.value));
+      syncEqRouting();
       inp.parentElement.querySelector('output').textContent = (Number(inp.value) > 0 ? '+' : '') + inp.value;
       renderEqPresets();
     };
@@ -1243,6 +1408,7 @@ function renderEqPresets() {
   $$('#eqPresets [data-preset]').forEach((b) => {
     b.onclick = () => {
       eq.applyPreset(b.dataset.preset);
+      syncEqRouting();
       renderEqBands();
       renderEqPresets();
     };
@@ -1297,7 +1463,7 @@ function wirePlayerBar() {
   });
   $('#sleepCancel').onclick = () => { player.cancelSleep(); $('#sleepPopover').classList.add('hidden'); };
 
-  $('#eqEnabled').onchange = (e) => { eq.setEnabled(e.target.checked); };
+  $('#eqEnabled').onchange = (e) => { eq.setEnabled(e.target.checked); syncEqRouting(); };
 
   document.addEventListener('click', (e) => {
     if (!e.target.closest('.popover') && !e.target.closest('#btnSleep') && !e.target.closest('#btnSpeed')) {
@@ -1441,7 +1607,7 @@ async function setupServiceWorker() {
     }
   });
   try {
-    swReg = await navigator.serviceWorker.register('sw.js');
+    swReg = await navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' });
     setInterval(() => swReg.update().catch(() => {}), 5 * 60 * 1000);
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden) swReg.update().catch(() => {});
@@ -1471,6 +1637,7 @@ async function init() {
   eq = new Equalizer(localEl);
   yt = new YTEngine($('#ytHost'));
   player = new Player({ localEl, radioEl, eq, yt });
+  applyCustomization();
 
   state.tracks = await getAllTracks();
   state.playlists = await getAllPlaylists();

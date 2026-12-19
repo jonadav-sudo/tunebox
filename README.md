@@ -48,6 +48,9 @@ Then on GitHub: **Settings → Pages → Deploy from a branch → `main` / (root
 | Lyrics | Synced LRC highlighting, plain text lyrics, or import `.lrc` files next to your songs. |
 | Playlists & favorites | Create playlists, reorder tracks, heart favorites - including YouTube videos you save for later. |
 | Downloads | Save any track's original file back to your device, or download a whole playlist at once (great for backups). |
+| Customize | Accent color (presets + custom color picker), 3 themes (Warm Charcoal, Midnight, Daylight), and 4 app icons. Saved on the device. |
+| Lock screen & background | Media Session controls (play/pause/skip/seek from lock screen) and direct audio routing while the EQ is flat/off, so playback continues when the screen locks or the app is backgrounded. iOS can still pause web-app audio when you switch to another app. |
+| Track menu | Left-click, right-click or long-press a track for Play now / next / queue / favorite / playlist / download / delete. |
 | Queue | Add to queue, reorder, remove. Shuffle & repeat. |
 | Privacy | Everything stays on your device. The only network requests are radio streams, YouTube, and YouTube search (when you use them). |
 

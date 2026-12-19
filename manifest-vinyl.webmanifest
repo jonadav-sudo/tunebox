@@ -1,0 +1,29 @@
+{
+    "description":  "Your own ad-free music player: local library, radio and YouTube.",
+    "short_name":  "TuneBox",
+    "background_color":  "#111110",
+    "icons":  [
+                  {
+                      "type":  "image/png",
+                      "sizes":  "192x192",
+                      "src":  "icons/vinyl-192.png"
+                  },
+                  {
+                      "type":  "image/png",
+                      "sizes":  "512x512",
+                      "src":  "icons/vinyl-512.png"
+                  },
+                  {
+                      "purpose":  "maskable",
+                      "type":  "image/png",
+                      "sizes":  "512x512",
+                      "src":  "icons/vinyl-maskable.png"
+                  }
+              ],
+    "orientation":  "any",
+    "theme_color":  "#111110",
+    "display":  "standalone",
+    "name":  "TuneBox",
+    "scope":  "./",
+    "start_url":  "./"
+}
