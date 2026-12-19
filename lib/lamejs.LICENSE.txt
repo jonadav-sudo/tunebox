@@ -1,0 +1,8 @@
+lamejs 1.2.1 - Pure JavaScript MP3 encoder
+===========================================
+
+File: lib/lamejs.min.js (unmodified distribution build, downloaded from npm via jsDelivr)
+Source: https://github.com/zhuker/lamejs  (npm package: lamejs@1.2.1)
+Author: Alex Zhukov, based on the LAME MP3 encoder (http://lame.sourceforge.net/)
+
+License: LGPL-3.0 - https://www.gnu.org/licenses/lgpl-3.0.html

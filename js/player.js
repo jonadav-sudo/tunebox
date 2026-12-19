@@ -7,23 +7,34 @@ const IS_IOS = /iP(hone|ad|od)/.test(navigator.userAgent)
 export function localItem(track) { return { kind: 'local', track }; }
 export function radioItem(station) { return { kind: 'radio', station }; }
 export function youtubeItem(v) { return { kind: 'youtube', videoId: v.videoId, title: v.title, channel: v.channel }; }
+export function remoteItem(t) {
+  return {
+    kind: 'remote', id: t.id, url: t.url, title: t.title, artist: t.artist || '',
+    album: t.album || '', thumb: t.thumb || '', duration: t.length || 0, fileName: t.name || '',
+  };
+}
+
+const isFileItem = (it) => it && (it.kind === 'local' || it.kind === 'remote');
 
 export function itemTitle(it) {
   if (!it) return '';
   if (it.kind === 'local') return it.track.title;
   if (it.kind === 'radio') return it.station.name;
+  if (it.kind === 'remote') return it.title || 'Free Music';
   return it.title || 'YouTube video';
 }
 export function itemSub(it) {
   if (!it) return '';
   if (it.kind === 'local') return it.track.artist || 'Unknown artist';
   if (it.kind === 'radio') return `Radio · ${it.station.genre}`;
+  if (it.kind === 'remote') return it.artist || 'Free Music Archive';
   return `YouTube${it.channel ? ' · ' + it.channel : ''}`;
 }
 export function itemKey(it) {
   if (!it) return '';
   if (it.kind === 'local') return 'l' + it.track.id;
   if (it.kind === 'radio') return 'r' + it.station.id;
+  if (it.kind === 'remote') return 'f' + it.id;
   return 'y' + it.videoId;
 }
 
@@ -75,7 +86,7 @@ export class Player {
     el.addEventListener('durationchange', () => this.emit('time'));
     el.addEventListener('ended', () => this.handleEnded());
     el.addEventListener('error', () => {
-      if (this.current?.kind === 'local' && el.getAttribute('src') && el.error) this.emit('error', 'Could not play this file.');
+      if (isFileItem(this.current) && el.getAttribute('src') && el.error) this.emit('error', 'Could not play this track.');
     });
   }
 
@@ -86,7 +97,7 @@ export class Player {
    * shortly before the end (or if the loop wrapped first).
    */
   iosShouldLoopForNext() {
-    if (!IS_IOS || this.current?.kind !== 'local' || !this.queue.length) return false;
+    if (!IS_IOS || !isFileItem(this.current) || !this.queue.length) return false;
     if (this.repeat === 'all' || this.repeat === 'one') return true;
     return this.index < this.queue.length - 1;
   }
@@ -94,12 +105,12 @@ export class Player {
   updateIosLoop() {
     if (!IS_IOS || !this.local) return;
     try {
-      this.local.loop = this.current?.kind === 'local' && this.iosShouldLoopForNext();
+      this.local.loop = isFileItem(this.current) && this.iosShouldLoopForNext();
     } catch { /* ignore */ }
   }
 
   onLocalTime() {
-    if (!IS_IOS || this.current?.kind !== 'local') return;
+    if (!IS_IOS || !isFileItem(this.current)) return;
     const el = this.local;
     const t = el.currentTime || 0;
     const d = el.duration;
@@ -118,8 +129,10 @@ export class Player {
   rebuildLocalAudio() {
     const cur = this.current;
     const isLocal = cur?.kind === 'local';
+    const isFile = isFileItem(cur);
+    const resumeSrc = cur?.kind === 'local' ? this.currentUrl : cur?.kind === 'remote' ? cur.url : null;
     const old = this.local;
-    const saved = { time: isLocal ? old.currentTime : 0, playing: isLocal && !old.paused };
+    const saved = { time: isFile ? old.currentTime : 0, playing: isFile && !old.paused };
     const fresh = document.createElement('audio');
     fresh.id = 'audioLocal';
     fresh.preload = 'metadata';
@@ -130,8 +143,8 @@ export class Player {
     this.local = fresh;
     this.bindLocal(fresh);
     this.applyVolume();
-    if (isLocal && this.currentUrl) {
-      fresh.src = this.currentUrl;
+    if (resumeSrc) {
+      fresh.src = resumeSrc;
       fresh.playbackRate = this.rate;
       fresh.addEventListener('loadedmetadata', () => {
         try { fresh.currentTime = saved.time; } catch { /* ignore */ }
@@ -231,6 +244,17 @@ export class Player {
       this.local.playbackRate = this.rate;
       if (this.eq.active) this.eq.ensure(); // only route through WebAudio when EQ actually changes the sound
       this.local.play().catch((e) => { this.playing = false; this.emit('state'); this.emit('error', 'Could not play: ' + e.message); });
+    } else if (it.kind === 'remote') {
+      // Free Music (remote MP3): play directly through the <audio> element, never via the WebAudio EQ.
+      if (this.eq.ctx) {
+        const fresh = this.rebuildLocalAudio();
+        this.eq.release();
+        this.eq.setAudioEl(fresh);
+      }
+      this.currentUrl = null;
+      this.local.src = it.url;
+      this.local.playbackRate = this.rate;
+      this.local.play().catch(() => { this.playing = false; this.emit('state'); this.emit('error', 'Could not play this track.'); });
     } else if (it.kind === 'radio') {
       this.radio.src = it.station.url;
       this.radio.play().catch(() => { this.emit('error', 'Radio stream could not start.'); });
@@ -249,6 +273,7 @@ export class Player {
     if (!it) return;
     this.playing = true;
     if (it.kind === 'local') { if (this.eq.active) this.eq.ensure(); this.local.play().catch(() => {}); }
+    else if (it.kind === 'remote') this.local.play().catch(() => {});
     else if (it.kind === 'radio') this.radio.play().catch(() => {});
     else this.yt.play();
     this.emit('state');
@@ -256,7 +281,7 @@ export class Player {
   pause() {
     const it = this.current;
     if (!it) return;
-    if (it.kind === 'local') this.local.pause();
+    if (isFileItem(it)) this.local.pause();
     else if (it.kind === 'radio') this.radio.pause();
     else this.yt.pause();
     this.playing = false;
@@ -318,7 +343,7 @@ export class Player {
   getTime() {
     const it = this.current;
     if (!it) return 0;
-    if (it.kind === 'local') return this.local.currentTime || 0;
+    if (isFileItem(it)) return this.local.currentTime || 0;
     if (it.kind === 'youtube') return this.yt.getTime();
     return 0;
   }
@@ -326,13 +351,14 @@ export class Player {
     const it = this.current;
     if (!it) return 0;
     if (it.kind === 'local') return isFinite(this.local.duration) ? this.local.duration : (it.track.duration || 0);
+    if (it.kind === 'remote') return isFinite(this.local.duration) ? this.local.duration : (it.duration || 0);
     if (it.kind === 'youtube') return this.yt.getDuration();
     return 0; // live radio
   }
   seek(sec) {
     const it = this.current;
     if (!it) return;
-    if (it.kind === 'local') {
+    if (isFileItem(it)) {
       const d = this.getDuration();
       this.local.currentTime = d ? Math.max(0, Math.min(sec, d - 0.1)) : Math.max(0, sec);
     } else if (it.kind === 'youtube') this.yt.seek(sec);
@@ -343,7 +369,7 @@ export class Player {
   setRate(r) {
     this.rate = r;
     settings.set('rate', r);
-    if (this.current?.kind === 'local') this.local.playbackRate = r;
+    if (isFileItem(this.current)) this.local.playbackRate = r;
     if (this.current?.kind === 'youtube') this.yt.setRate(r);
     this.emit('rate', r);
   }

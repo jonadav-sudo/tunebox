@@ -4,7 +4,8 @@ import { parseTags, parseFilename, parseLrc, looksLikeLrc } from './id3.js';
 import { Equalizer, BANDS, BAND_LABELS, PRESETS } from './eq.js';
 import { STATIONS } from './radio.js';
 import { YTEngine, parseVideoId, searchVideos, searchVideosKeyless, thumbUrl } from './youtube.js';
-import { Player, localItem, radioItem, youtubeItem, itemTitle, itemSub, itemKey } from './player.js';
+import { Player, localItem, radioItem, youtubeItem, remoteItem, itemTitle, itemSub, itemKey } from './player.js';
+import { searchFreeMusic, getFreeItem, fetchFreeAudio } from './freemusic.js';
 
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => [...document.querySelectorAll(sel)];
@@ -26,6 +27,7 @@ const state = {
   ytSearched: false,
   ytInline: { query: '', results: [], loading: false, error: '' },
   ytFavs: settings.get('ytFavs', []),
+  free: { query: '', results: [], loading: false, error: '', loaded: false, opened: null, tracks: [], tracksLoading: false, tracksError: '' },
   accent: settings.get('accent', '#e5a44a'),
   theme: settings.get('theme', 'warm'),
   appIcon: settings.get('appIcon', 'amber'),
@@ -61,7 +63,7 @@ let ytInlineTimer = null;
 
 const coverCache = new Map();
 const pendingLrc = new Map();
-const APP_VERSION = '1.3.2';
+const APP_VERSION = '1.4.0';
 
 let eq;
 let yt;
@@ -423,39 +425,72 @@ function isVideoFile(f) {
   return /\.(mp4|m4v|mov|webm|mkv)$/i.test(f.name) || (f.type || '').startsWith('video/');
 }
 
-function encodeWav(audioBuf) {
-  const numCh = Math.min(2, audioBuf.numberOfChannels);
-  const sr = audioBuf.sampleRate;
-  const len = audioBuf.length;
-  const blockAlign = numCh * 2;
-  const dataSize = len * blockAlign;
-  const arr = new ArrayBuffer(44 + dataSize);
-  const dv = new DataView(arr);
-  const wstr = (o, s) => { for (let i = 0; i < s.length; i++) dv.setUint8(o + i, s.charCodeAt(i)); };
-  wstr(0, 'RIFF'); dv.setUint32(4, 36 + dataSize, true); wstr(8, 'WAVE');
-  wstr(12, 'fmt '); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, numCh, true);
-  dv.setUint32(24, sr, true); dv.setUint32(28, sr * blockAlign, true); dv.setUint16(32, blockAlign, true); dv.setUint16(34, 16, true);
-  wstr(36, 'data'); dv.setUint32(40, dataSize, true);
-  const chans = [];
-  for (let c = 0; c < numCh; c++) chans.push(audioBuf.getChannelData(c));
-  let off = 44;
-  for (let i = 0; i < len; i++) {
-    for (let c = 0; c < numCh; c++) {
-      const s = Math.max(-1, Math.min(1, chans[c][i]));
-      dv.setInt16(off, s < 0 ? s * 0x8000 : s * 0x7fff, true);
-      off += 2;
-    }
-  }
-  return arr;
+let lamePromise = null;
+function loadLame() {
+  if (window.lamejs) return Promise.resolve(window.lamejs);
+  if (lamePromise) return lamePromise;
+  lamePromise = new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = 'lib/lamejs.min.js';
+    s.onload = () => (window.lamejs ? resolve(window.lamejs) : reject(new Error('MP3 encoder missing.')));
+    s.onerror = () => { lamePromise = null; reject(new Error('MP3 encoder could not load.')); };
+    document.head.appendChild(s);
+  });
+  return lamePromise;
 }
 
-/** Extract the audio track of a video file (MP4/MOV/WebM/…) and return it as a WAV File. */
+const MP3_RATES = [8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000];
+
+/** Encode an AudioBuffer to a real MP3 (192 kbps) using the bundled lamejs encoder. */
+async function encodeMp3(audioBuf, kbps = 192) {
+  await loadLame();
+  const channels = Math.min(2, audioBuf.numberOfChannels);
+  let buf = audioBuf;
+  if (!MP3_RATES.includes(buf.sampleRate)) {
+    // MP3 needs a standard sample rate - resample to 44.1 kHz.
+    const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    const off = new OAC(channels, Math.ceil(buf.duration * 44100), 44100);
+    const src = off.createBufferSource();
+    src.buffer = buf;
+    src.connect(off.destination);
+    src.start();
+    buf = await off.startRendering();
+  }
+  const enc = new window.lamejs.Mp3Encoder(channels, buf.sampleRate, kbps);
+  const block = 1152;
+  const left = buf.getChannelData(0);
+  const right = channels > 1 ? buf.getChannelData(1) : null;
+  const l16 = new Int16Array(block);
+  const r16 = channels > 1 ? new Int16Array(block) : null;
+  const chunks = [];
+  for (let i = 0; i < left.length; i += block) {
+    const n = Math.min(block, left.length - i);
+    for (let j = 0; j < n; j++) {
+      const s = Math.max(-1, Math.min(1, left[i + j]));
+      l16[j] = s < 0 ? s * 0x8000 : s * 0x7fff;
+      if (r16) {
+        const s2 = Math.max(-1, Math.min(1, right[i + j]));
+        r16[j] = s2 < 0 ? s2 * 0x8000 : s2 * 0x7fff;
+      }
+    }
+    const lSlice = n === block ? l16 : l16.subarray(0, n);
+    const out = r16
+      ? enc.encodeBuffer(lSlice, n === block ? r16 : r16.subarray(0, n))
+      : enc.encodeBuffer(lSlice);
+    if (out.length) chunks.push(new Uint8Array(out));
+  }
+  const tail = enc.flush();
+  if (tail.length) chunks.push(new Uint8Array(tail));
+  return new Blob(chunks, { type: 'audio/mpeg' });
+}
+
+/** Extract the audio track of a video file (MP4/MOV/WebM/…) and encode it as an MP3 File. */
 async function convertVideoToAudio(file) {
   const buf = await file.arrayBuffer();
   const audioBuf = await getDecodeCtx().decodeAudioData(buf);
-  const wav = encodeWav(audioBuf);
+  const mp3 = await encodeMp3(audioBuf);
   const base = file.name.replace(/\.[^.]+$/, '');
-  return new File([wav], base + '.wav', { type: 'audio/wav' });
+  return new File([mp3], base + '.mp3', { type: 'audio/mpeg' });
 }
 
 async function importFiles(fileList) {
@@ -470,7 +505,7 @@ async function importFiles(fileList) {
   for (let i = 0; i < mediaFiles.length; i++) {
     const f = mediaFiles[i];
     if (state.tracks.some((t) => (t.sourceName || t.fileName) === f.name)) { skipped++; continue; }
-    if (mediaFiles.length > 1 || isVideoFile(f)) toast(`${isVideoFile(f) ? 'Converting' : 'Importing'} ${i + 1}/${mediaFiles.length}: ${f.name}`);
+    if (mediaFiles.length > 1 || isVideoFile(f)) toast(`${isVideoFile(f) ? 'Converting to MP3' : 'Importing'} ${i + 1}/${mediaFiles.length}: ${f.name}`);
     let src = f;
     if (isVideoFile(f)) {
       try {
@@ -590,7 +625,7 @@ function viewLibrary() {
     <div class="dropzone ${state.tracks.length ? 'compact' : ''}" id="dropzone">
       ${icon('upload')}
       <h3>Drop music or video here</h3>
-      <p>MP3, M4A, FLAC, OGG, WAV, OPUS … and .lrc lyrics files. MP4/MOV/WebM videos are converted to audio automatically. Everything stays on your device.</p>
+      <p>MP3, M4A, FLAC, OGG, WAV, OPUS … and .lrc lyrics files. MP4/MOV/WebM videos are converted to MP3 automatically. Everything stays on your device.</p>
       <button class="btn primary" data-action="import-files">${icon('plus')}Choose files</button>
     </div>
     ${pls.length ? `<h3 style="margin:6px 0 10px">Playlists</h3>${pls.map((p) => `
@@ -779,6 +814,118 @@ function viewPlaylist() {
     ${inlineYtSection()}`;
 }
 
+/* ---------- Free Music (Internet Archive: Free Music Archive + Netlabels) ---------- */
+
+function licenseShort(url) {
+  const s = String(url || '');
+  const m = s.match(/licenses\/([a-z-]+)\/(\d\.\d)/i);
+  if (m) return `CC ${m[1].toUpperCase()} ${m[2]}`;
+  if (/publicdomain/i.test(s)) return 'Public Domain';
+  return 'Creative Commons';
+}
+
+function freeCard(item) {
+  return `<div class="free-card" data-action="free-open" data-id="${esc(item.identifier)}">
+    <div class="free-thumb">
+      <span class="free-thumb-ic">${icon('disc')}</span>
+      <img src="${esc(item.thumb)}" loading="lazy" alt="" onerror="this.remove()">
+    </div>
+    <div class="free-meta">
+      <div class="free-title">${esc(item.title)}</div>
+      <div class="free-sub">${esc(item.creator || 'Various')}${item.year ? ' · ' + esc(item.year) : ''}</div>
+    </div>
+  </div>`;
+}
+
+function freeTrackRow(t, i) {
+  const cur = player.current?.kind === 'remote' && player.current.id === t.id;
+  return `<div class="track free-track ${cur ? 'playing' : ''}" data-action="free-play" data-i="${i}">
+    <span class="idx">${cur ? icon('eq') : i + 1}</span>
+    <div class="t-cover">${icon('music')}</div>
+    <div class="t-main">
+      <div class="t-title ellipsis">${esc(t.title)}</div>
+      <div class="t-sub ellipsis">${esc(t.artist || 'Free Music')}</div>
+    </div>
+    <span class="t-dur">${t.length ? fmtTime(t.length) : fmtBytes(t.size)}</span>
+    <div class="t-actions">
+      <button class="icon-btn" data-action="free-play" data-i="${i}" title="Play">${icon('play')}</button>
+      <button class="icon-btn" data-action="free-download" data-i="${i}" title="Download MP3">${icon('download')}</button>
+    </div>
+  </div>`;
+}
+
+function viewFree() {
+  const f = state.free;
+  if (f.opened) {
+    const item = f.opened;
+    return `
+      <div class="view-head">
+        <div class="free-head-left">
+          <button class="icon-btn" data-action="free-back" title="Back to Free Music">${icon('prev')}</button>
+          <img class="free-cover" src="${esc(item.thumb)}" alt="" loading="lazy" onerror="this.remove()">
+          <div style="min-width:0">
+            <h2 class="ellipsis">${esc(item.title)}</h2>
+            <span class="title ellipsis">${esc(item.creator || 'Various')}${item.license ? ' · ' + esc(licenseShort(item.license)) : ''}</span>
+          </div>
+        </div>
+      </div>
+      ${f.tracksLoading ? '<div class="yt-inline-status">Loading tracks…</div>' : ''}
+      ${f.tracksError ? `<div class="yt-inline-status">${esc(f.tracksError)}</div>` : ''}
+      ${!f.tracksLoading && !f.tracksError && !f.tracks.length ? emptyBox('music', 'No MP3 tracks in this album') : ''}
+      <div class="tracklist">${f.tracks.map((t, i) => freeTrackRow(t, i)).join('')}</div>`;
+  }
+  return `
+    <div class="view-head"><span class="title">Creative Commons music from the Free Music Archive &amp; Netlabels · free to stream and download</span></div>
+    <form id="freeSearchForm" class="search-big">
+      <input id="freeSearchInput" placeholder="Search free music (artist, genre, mood)…" value="${esc(f.query)}" autocomplete="off">
+      <button class="btn primary" type="submit">${icon('search')}Search</button>
+    </form>
+    ${f.loading ? '<div class="yt-inline-status">Searching free music…</div>' : ''}
+    ${f.error ? `<div class="yt-inline-status">${esc(f.error)}</div>` : ''}
+    ${!f.loading && !f.error && f.loaded && !f.results.length ? emptyBox('disc', 'Nothing found', 'Try another artist, genre or mood.') : ''}
+    <div class="free-grid">${f.results.map(freeCard).join('')}</div>`;
+}
+
+async function openFreeItem(item) {
+  state.free.opened = item;
+  state.free.tracks = [];
+  state.free.tracksError = '';
+  state.free.tracksLoading = true;
+  render();
+  try {
+    const data = await getFreeItem(item.identifier, item);
+    if (state.free.opened !== item) return;
+    state.free.opened = { ...item, title: data.title, creator: data.creator, license: data.license, thumb: data.thumb };
+    state.free.tracks = data.tracks;
+    state.free.tracksLoading = false;
+    render();
+  } catch (e) {
+    if (state.free.opened !== item) return;
+    state.free.tracksLoading = false;
+    state.free.tracksError = e.message || 'Could not load this album.';
+    render();
+  }
+}
+
+async function runFreeSearch(query) {
+  state.free.query = query;
+  state.free.loading = true;
+  state.free.error = '';
+  state.free.opened = null;
+  state.free.tracks = [];
+  render();
+  try {
+    state.free.results = await searchFreeMusic(query);
+    state.free.loaded = true;
+    state.free.loading = false;
+    state.free.error = '';
+  } catch (e) {
+    state.free.loading = false;
+    state.free.error = e.message || 'Search failed.';
+  }
+  if (state.view === 'free') render();
+}
+
 async function refreshStorage() {
   const est = await storageEstimate();
   const bar = $('#storageBar');
@@ -874,6 +1021,7 @@ function viewHtml() {
   switch (state.view) {
     case 'radio': return viewRadio();
     case 'youtube': return viewYoutube();
+    case 'free': return viewFree();
     case 'favorites': return viewFavorites();
     case 'customize': return viewCustomize();
     case 'settings': return viewSettings();
@@ -882,7 +1030,7 @@ function viewHtml() {
   }
 }
 
-const VIEW_TITLES = { library: 'Library', radio: 'Radio', youtube: 'YouTube', favorites: 'Favorites', customize: 'Customize', settings: 'Settings', playlist: 'Playlist' };
+const VIEW_TITLES = { library: 'Library', radio: 'Radio', youtube: 'YouTube', free: 'Free Music', favorites: 'Favorites', customize: 'Customize', settings: 'Settings', playlist: 'Playlist' };
 
 function render() {
   $('#viewTitle').textContent = VIEW_TITLES[state.view] || 'TuneBox';
@@ -923,6 +1071,16 @@ function bindView() {
       $$('#view .swatch').forEach((b) => b.classList.remove('on'));
     };
     picker.onchange = () => render();
+  }
+
+  const freeForm = $('#freeSearchForm');
+  if (freeForm) {
+    freeForm.onsubmit = (e) => {
+      e.preventDefault();
+      const q = $('#freeSearchInput').value.trim();
+      state.free.query = q;
+      runFreeSearch(q);
+    };
   }
 
   const form = $('#customStationForm');
@@ -968,6 +1126,7 @@ function setView(view, playlistId = null) {
   $('#searchInput').value = '';
   renderNav();
   render();
+  if (view === 'free' && !state.free.loaded && !state.free.loading) runFreeSearch(state.free.query);
 }
 
 /* ================= actions ================= */
@@ -1286,6 +1445,39 @@ async function handleViewAction(action, el, e = null) {
       }
       break;
     }
+    case 'free-open': {
+      const item = state.free.results.find((r) => r.identifier === id);
+      if (item) openFreeItem(item);
+      break;
+    }
+    case 'free-back': {
+      state.free.opened = null;
+      state.free.tracks = [];
+      state.free.tracksError = '';
+      state.free.tracksLoading = false;
+      render();
+      break;
+    }
+    case 'free-play': {
+      const i = Number(el.dataset.i);
+      const track = state.free.tracks[i];
+      if (!track) break;
+      player.playList(state.free.tracks.map(remoteItem), i);
+      break;
+    }
+    case 'free-download': {
+      const track = state.free.tracks[Number(el.dataset.i)];
+      if (!track) break;
+      toast(`Downloading “${track.title}”…`);
+      fetchFreeAudio(track)
+        .then((blob) => {
+          let fname = String(track.name || 'track.mp3').split('/').pop();
+          if (!/\.mp3$/i.test(fname)) fname += '.mp3';
+          saveFileToDisk(blob, fname);
+        })
+        .catch((err) => toast(err.message || 'Download failed.'));
+      break;
+    }
     case 'check-update':
       checkForUpdates();
       break;
@@ -1331,12 +1523,14 @@ function updateFavBtn() {
 function updateMediaSession(it) {
   if (!('mediaSession' in navigator)) return;
   if (!it) { navigator.mediaSession.metadata = null; return; }
-  const artwork = it.kind === 'local' && it.track.cover ? [{ src: coverUrl(it.track), sizes: '512x512' }] : [];
+  const artwork = it.kind === 'local' && it.track.cover
+    ? [{ src: coverUrl(it.track), sizes: '512x512' }]
+    : it.kind === 'remote' && it.thumb ? [{ src: it.thumb, sizes: '512x512' }] : [];
   try {
     navigator.mediaSession.metadata = new MediaMetadata({
       title: itemTitle(it),
       artist: itemSub(it),
-      album: it.kind === 'local' ? it.track.album || '' : '',
+      album: it.kind === 'local' ? it.track.album || '' : it.kind === 'remote' ? it.album || '' : '',
       artwork,
     });
   } catch { /* ignore */ }

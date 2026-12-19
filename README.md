@@ -39,7 +39,7 @@ Then on GitHub: **Settings → Pages → Deploy from a branch → `main` / (root
 | Feature | Notes |
 |---|---|
 | Local library | Drop in MP3, M4A, FLAC, OGG, WAV, OPUS, AAC… Stored in your browser (IndexedDB), so it survives restarts and plays offline. Titles/artists/albums/cover art are read from ID3 tags. |
-| Video converter | Drop in MP4/MOV/WebM video files - the audio track is extracted and added to your library as a WAV file. |
+| Video converter | Drop in MP4/MOV/WebM video files - the audio track is extracted and encoded to a real MP3 (192 kbps, via the bundled lamejs encoder) and added to your library. Download it with the track's Download button. |
 | Internet radio | ~27 curated free stations (SomaFM, Radio Paradise, KEXP, Radio Swiss, WQXR, NPR…) plus your own stream URLs. |
 | YouTube | Official YouTube embed player. The main search box searches YouTube inline, and the YouTube tab previews results live while you type. Search works without a key via community mirrors (may be flaky), or paste a link directly. Optionally add your own free YouTube Data API key for reliable search. |
 | Equalizer | 10 bands, presets, remembered between sessions (applies to local files). |
@@ -79,6 +79,8 @@ js/id3.js             ID3v2 tag + LRC parsing
 js/db.js              IndexedDB storage
 js/radio.js           radio station directory
 js/youtube.js         YouTube IFrame API wrapper
+js/freemusic.js       Internet Archive free-music search/metadata
+lib/lamejs.min.js     bundled MP3 encoder (lamejs, LGPL-3.0) for video?MP3
 sw.js                 service worker (offline app shell)
 manifest.webmanifest  PWA manifest
 server.js             tiny dev server (node server.js)
