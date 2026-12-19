@@ -6,6 +6,7 @@ import { STATIONS } from './radio.js';
 import { YTEngine, parseVideoId, searchVideos, searchVideosKeyless, thumbUrl } from './youtube.js';
 import { Player, localItem, radioItem, youtubeItem, remoteItem, itemTitle, itemSub, itemKey } from './player.js';
 import { searchFreeMusic, getFreeItem, fetchFreeAudio } from './freemusic.js';
+import { LICENSES, loadCommunityTracks, buildSubmissionUrl } from './community.js';
 
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => [...document.querySelectorAll(sel)];
@@ -27,7 +28,9 @@ const state = {
   ytSearched: false,
   ytInline: { query: '', results: [], loading: false, error: '' },
   ytFavs: settings.get('ytFavs', []),
-  free: { query: '', results: [], loading: false, error: '', loaded: false, opened: null, tracks: [], tracksLoading: false, tracksError: '' },
+  free: { tab: 'archive', query: '', results: [], loading: false, error: '', loaded: false, opened: null, tracks: [], tracksLoading: false, tracksError: '' },
+  community: { tracks: [], loading: false, loaded: false, error: '' },
+  commDraft: { file: null, fileName: '', title: '', artist: '', license: LICENSES[1], link: '', fileLink: '', rights: false },
   accent: settings.get('accent', '#e5a44a'),
   theme: settings.get('theme', 'warm'),
   appIcon: settings.get('appIcon', 'amber'),
@@ -63,7 +66,7 @@ let ytInlineTimer = null;
 
 const coverCache = new Map();
 const pendingLrc = new Map();
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.5.0';
 
 let eq;
 let yt;
@@ -854,11 +857,106 @@ function freeTrackRow(t, i) {
   </div>`;
 }
 
+function freeTabs(active) {
+  return `<div class="seg-tabs" role="tablist">
+    <button class="seg ${active === 'archive' ? 'on' : ''}" data-action="free-tab" data-tab="archive">Free Music Archive</button>
+    <button class="seg ${active === 'community' ? 'on' : ''}" data-action="free-tab" data-tab="community">Community</button>
+  </div>`;
+}
+
+function commTrackRow(t, i) {
+  const cur = player.current?.kind === 'remote' && player.current.id === t.id;
+  return `<div class="track comm-track ${cur ? 'playing' : ''}" data-action="comm-play" data-i="${i}">
+    <span class="idx">${cur ? icon('eq') : i + 1}</span>
+    <div class="t-cover">${icon('music')}</div>
+    <div class="t-main">
+      <div class="t-title ellipsis">${esc(t.title)}</div>
+      <div class="t-sub ellipsis">${esc(t.artist)} · ${esc(t.license)}</div>
+    </div>
+    <div class="t-actions">
+      <button class="icon-btn" data-action="comm-play" data-i="${i}" title="Play">${icon('play')}</button>
+      <button class="icon-btn" data-action="comm-download" data-i="${i}" title="Download">${icon('download')}</button>
+    </div>
+  </div>`;
+}
+
+function viewCommunity() {
+  const c = state.community;
+  const d = state.commDraft;
+  return `
+    ${freeTabs('community')}
+    <div class="view-head"><span class="title">${c.tracks.length} community track${c.tracks.length === 1 ? '' : 's'} · shared by listeners, reviewed before publishing</span></div>
+    ${c.loading ? '<div class="yt-inline-status">Loading community music…</div>' : ''}
+    ${c.error ? `<div class="yt-inline-status">${esc(c.error)}</div>` : ''}
+    ${!c.loading && !c.error && c.loaded && !c.tracks.length ? emptyBox('disc', 'No community tracks yet', 'Be the first to share a song - use the form below.') : ''}
+    <div class="tracklist">${c.tracks.map((t, i) => commTrackRow(t, i)).join('')}</div>
+    <div class="settings-card comm-upload" id="commUpload">
+      <h3>Upload your music</h3>
+      <p>Share a song with the TuneBox community. Only upload music you created yourself or are allowed to share under a free license. Every submission is reviewed by a maintainer before it appears here.</p>
+      <div class="comm-grid">
+        <label class="comm-field"><span>Audio file (MP3 preferred, max 25 MB)</span>
+          <input type="file" id="commFile" accept="audio/*,.mp3,.m4a,.ogg,.wav,.flac">
+          <small id="commFileName">${d.fileName ? esc(d.fileName) : 'No file selected'}</small>
+        </label>
+        <label class="comm-field"><span>Title *</span>
+          <input class="text" id="commTitle" value="${esc(d.title)}" placeholder="Song title" autocomplete="off">
+        </label>
+        <label class="comm-field"><span>Artist *</span>
+          <input class="text" id="commArtist" value="${esc(d.artist)}" placeholder="Your artist name" autocomplete="off">
+        </label>
+        <label class="comm-field"><span>License *</span>
+          <select class="text" id="commLicense">${LICENSES.map((l) => `<option ${d.license === l ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
+        </label>
+        <label class="comm-field"><span>Link to you (optional)</span>
+          <input class="text" id="commLink" value="${esc(d.link)}" placeholder="https://…" autocomplete="off" inputmode="url">
+        </label>
+        <label class="comm-field"><span>Or link to the audio file (optional)</span>
+          <input class="text" id="commFileLink" value="${esc(d.fileLink)}" placeholder="https://…" autocomplete="off" inputmode="url">
+        </label>
+      </div>
+      <label class="comm-check"><input type="checkbox" id="commRights" ${d.rights ? 'checked' : ''}><span>I created this track or have permission from the rights holder to share it under this license.</span></label>
+      <div class="row" style="margin-top:14px">
+        <span class="muted">Continues on GitHub, where you attach the file and send it for review.</span>
+        <button class="btn primary" data-action="comm-submit">${icon('upload')}Continue on GitHub…</button>
+      </div>
+    </div>`;
+}
+
+async function loadCommunity() {
+  const c = state.community;
+  c.loading = true;
+  c.error = '';
+  render();
+  try {
+    c.tracks = await loadCommunityTracks();
+    c.loaded = true;
+    c.loading = false;
+  } catch (e) {
+    c.loading = false;
+    c.error = e.message || 'Could not load community music.';
+  }
+  if (state.view === 'free' && state.free.tab === 'community') render();
+}
+
+function submitCommunityUpload() {
+  const d = state.commDraft;
+  const fileLink = d.fileLink.trim();
+  if (!d.file && !fileLink) return toast('Choose an audio file first.');
+  if (d.file && d.file.size > 25 * 1024 * 1024) return toast('File is larger than 25 MB - use an MP3 or paste a link to the file instead.');
+  if (!d.title.trim() || !d.artist.trim()) return toast('Please enter title and artist.');
+  if (!d.rights) return toast('Please confirm that you have the rights to share this track.');
+  const url = buildSubmissionUrl({ title: d.title.trim(), artist: d.artist.trim(), license: d.license, link: d.link.trim(), fileLink });
+  window.open(url, '_blank', 'noopener');
+  toast('GitHub opened - attach your file and submit the issue.');
+}
+
 function viewFree() {
   const f = state.free;
+  if (f.tab === 'community') return viewCommunity();
   if (f.opened) {
     const item = f.opened;
     return `
+      ${freeTabs('archive')}
       <div class="view-head">
         <div class="free-head-left">
           <button class="icon-btn" data-action="free-back" title="Back to Free Music">${icon('prev')}</button>
@@ -875,6 +973,7 @@ function viewFree() {
       <div class="tracklist">${f.tracks.map((t, i) => freeTrackRow(t, i)).join('')}</div>`;
   }
   return `
+    ${freeTabs('archive')}
     <div class="view-head"><span class="title">Creative Commons music from the Free Music Archive &amp; Netlabels · free to stream and download</span></div>
     <form id="freeSearchForm" class="search-big">
       <input id="freeSearchInput" placeholder="Search free music (artist, genre, mood)…" value="${esc(f.query)}" autocomplete="off">
@@ -1083,6 +1182,37 @@ function bindView() {
     };
   }
 
+  if ($('#commUpload')) {
+    const bindText = (id, key) => {
+      const el = $('#' + id);
+      if (el) el.addEventListener('input', () => { state.commDraft[key] = el.value; });
+    };
+    bindText('commTitle', 'title');
+    bindText('commArtist', 'artist');
+    bindText('commLink', 'link');
+    bindText('commFileLink', 'fileLink');
+    const lic = $('#commLicense');
+    if (lic) lic.addEventListener('change', () => { state.commDraft.license = lic.value; });
+    const rights = $('#commRights');
+    if (rights) rights.addEventListener('change', () => { state.commDraft.rights = rights.checked; });
+    const fileInput = $('#commFile');
+    if (fileInput) {
+      fileInput.addEventListener('change', () => {
+        const f = fileInput.files && fileInput.files[0];
+        state.commDraft.file = f || null;
+        state.commDraft.fileName = f ? f.name : '';
+        const lbl = $('#commFileName');
+        if (lbl) lbl.textContent = f ? `${f.name} (${fmtBytes(f.size)})` : 'No file selected';
+        if (f && !state.commDraft.title) {
+          const guess = f.name.replace(/\.[^.]+$/, '').replace(/_/g, ' ').trim();
+          state.commDraft.title = guess;
+          const ti = $('#commTitle');
+          if (ti) ti.value = guess;
+        }
+      });
+    }
+  }
+
   const form = $('#customStationForm');
   if (form) {
     form.onsubmit = (e) => {
@@ -1126,7 +1256,13 @@ function setView(view, playlistId = null) {
   $('#searchInput').value = '';
   renderNav();
   render();
-  if (view === 'free' && !state.free.loaded && !state.free.loading) runFreeSearch(state.free.query);
+  if (view === 'free') {
+    if (state.free.tab === 'community') {
+      if (!state.community.loaded && !state.community.loading) loadCommunity();
+    } else if (!state.free.loaded && !state.free.loading) {
+      runFreeSearch(state.free.query);
+    }
+  }
 }
 
 /* ================= actions ================= */
@@ -1445,6 +1581,37 @@ async function handleViewAction(action, el, e = null) {
       }
       break;
     }
+    case 'free-tab': {
+      const tab = el.dataset.tab === 'community' ? 'community' : 'archive';
+      state.free.tab = tab;
+      render();
+      if (tab === 'community') {
+        if (!state.community.loaded && !state.community.loading) loadCommunity();
+      } else if (!state.free.loaded && !state.free.loading) {
+        runFreeSearch(state.free.query);
+      }
+      break;
+    }
+    case 'comm-play': {
+      const i = Number(el.dataset.i);
+      const track = state.community.tracks[i];
+      if (!track) break;
+      player.playList(state.community.tracks.map(remoteItem), i);
+      break;
+    }
+    case 'comm-download': {
+      const track = state.community.tracks[Number(el.dataset.i)];
+      if (!track) break;
+      toast(`Downloading “${track.title}”…`);
+      fetch(track.url)
+        .then((r) => { if (!r.ok) throw new Error(`Download failed (${r.status}).`); return r.blob(); })
+        .then((blob) => saveFileToDisk(blob, track.fileName || 'track.mp3'))
+        .catch((err) => toast(err.message || 'Download failed.'));
+      break;
+    }
+    case 'comm-submit':
+      submitCommunityUpload();
+      break;
     case 'free-open': {
       const item = state.free.results.find((r) => r.identifier === id);
       if (item) openFreeItem(item);

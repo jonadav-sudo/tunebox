@@ -80,6 +80,8 @@ js/db.js              IndexedDB storage
 js/radio.js           radio station directory
 js/youtube.js         YouTube IFrame API wrapper
 js/freemusic.js       Internet Archive free-music search/metadata
+js/community.js       Community tracks index + GitHub submission builder
+community/            Community music: index.json + audio/ files (see community/README.md)
 lib/lamejs.min.js     bundled MP3 encoder (lamejs, LGPL-3.0) for video?MP3
 sw.js                 service worker (offline app shell)
 manifest.webmanifest  PWA manifest
