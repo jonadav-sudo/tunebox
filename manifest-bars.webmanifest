@@ -1,5 +1,5 @@
 {
-    "description":  "Your own ad-free music player: local library, radio and YouTube.",
+    "id":  "./",
     "short_name":  "TuneBox",
     "background_color":  "#111110",
     "icons":  [
@@ -20,10 +20,11 @@
                       "src":  "icons/bars-maskable.png"
                   }
               ],
-    "orientation":  "any",
+    "description":  "Your own ad-free music player: local library, radio and YouTube.",
     "theme_color":  "#111110",
     "display":  "standalone",
     "name":  "TuneBox",
     "scope":  "./",
-    "start_url":  "./"
+    "start_url":  "./?icon=bars",
+    "orientation":  "any"
 }

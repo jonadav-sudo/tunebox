@@ -48,8 +48,8 @@ Then on GitHub: **Settings → Pages → Deploy from a branch → `main` / (root
 | Lyrics | Synced LRC highlighting, plain text lyrics, or import `.lrc` files next to your songs. |
 | Playlists & favorites | Create playlists, reorder tracks, heart favorites - including YouTube videos you save for later. |
 | Downloads | Save any track's original file back to your device, or download a whole playlist at once (great for backups). |
-| Customize | Accent color (presets + custom color picker), 3 themes (Warm Charcoal, Midnight, Daylight), and 4 app icons. Saved on the device. |
-| Lock screen & background | Media Session controls (play/pause/skip/seek from lock screen) and direct audio routing while the EQ is flat/off, so playback continues when the screen locks or the app is backgrounded. iOS can still pause web-app audio when you switch to another app. |
+| Customize | Accent color (presets + custom color picker), 3 themes (Warm Charcoal, Midnight, Daylight), and 4 app icons. Saved on the device. On iPhone the Home Screen icon is fixed at add-time by iOS - use the copy-link button in Customize to re-add with the chosen icon. |
+| Lock screen & background | Media Session controls (lock screen / control center: play, pause, skip, seek) and direct audio routing while the EQ is flat/off, so local songs and radio keep playing when the screen locks or the app is backgrounded (iOS audio session set to "playback"). **YouTube's embedded player pauses when an iPhone locks or switches apps - that is a YouTube/iOS restriction.** |
 | Track menu | Left-click, right-click or long-press a track for Play now / next / queue / favorite / playlist / download / delete. |
 | Queue | Add to queue, reorder, remove. Shuffle & repeat. |
 | Privacy | Everything stays on your device. The only network requests are radio streams, YouTube, and YouTube search (when you use them). |
@@ -59,6 +59,8 @@ Keyboard: <kbd>Space</kbd> play/pause · <kbd>←</kbd>/<kbd>→</kbd> seek · <
 ## Honest limitations
 
 - **YouTube ads:** YouTube's embedded player always shows YouTube's own ads. TuneBox itself has no ads, but I can't legally strip YouTube's from their embed. Using YouTube's official embed keeps this on the right side of their terms.
+- **YouTube on iPhone:** the official YouTube embed pauses when the screen locks or you switch apps (YouTube/iOS rule). Lock-screen playback works for your imported songs and radio stations.
+- **iPhone Home Screen icon:** iOS snapshots the icon when the app is added. Change the icon in Customize, copy the link shown there, delete the old Home Screen app, open the link in Safari and add it again.
 - **No ripping:** This app does not download or extract audio from YouTube or other services, but it can save your own imported files back to disk. YouTube Premium's own app offers official offline downloads.
 - **Streaming services:** Spotify/Apple Music playback inside a web app is only possible through their official SDKs (Spotify requires Premium). Not included.
 - **Browser storage:** Your music lives in this browser's storage. Clearing site data deletes the library (files are not copied anywhere else). Use *Settings → Clear library* to do it deliberately.

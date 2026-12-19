@@ -1,6 +1,6 @@
 // TuneBox service worker - offline app shell with network-first updates.
 // Bump CACHE when you change app files.
-const CACHE = 'tunebox-v14';
+const CACHE = 'tunebox-v15';
 
 const ASSETS = [
   './',
@@ -13,6 +13,7 @@ const ASSETS = [
   './js/player.js',
   './js/radio.js',
   './js/youtube.js',
+  './apple-touch-icon.png',
   './manifest.webmanifest',
   './manifest-vinyl.webmanifest',
   './manifest-bars.webmanifest',

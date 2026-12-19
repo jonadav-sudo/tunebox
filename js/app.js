@@ -61,7 +61,7 @@ let ytInlineTimer = null;
 
 const coverCache = new Map();
 const pendingLrc = new Map();
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.3.1';
 
 let eq;
 let yt;
@@ -181,6 +181,35 @@ function applyAppIcon(style) {
 function applyCustomization() {
   applyTheme(state.theme);
   applyAppIcon(state.appIcon);
+}
+
+function applyUrlOverrides() {
+  try {
+    const p = new URLSearchParams(location.search);
+    const ic = p.get('icon');
+    if (ic && ICON_STYLES.some((s) => s.id === ic)) { state.appIcon = ic; settings.set('appIcon', ic); }
+    const th = p.get('theme');
+    if (th && THEMES.some((t) => t.id === th)) { state.theme = th; settings.set('theme', th); }
+    const ac = p.get('accent');
+    if (ac) {
+      const h = ac.startsWith('#') ? ac : '#' + ac;
+      if (parseHex(h)) { state.accent = h; settings.set('accent', h); }
+    }
+  } catch { /* ignore malformed URL */ }
+}
+
+function isIOS() {
+  return /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+}
+
+// Tell iOS this is a music playback session (keeps audio alive with the screen locked).
+function setPlaybackAudioSession() {
+  try { if ('audioSession' in navigator) navigator.audioSession.type = 'playback'; } catch { /* ignore */ }
+}
+
+function iconShareLink() {
+  const base = location.origin === 'null' ? location.pathname : location.origin + location.pathname;
+  return `${base}?icon=${encodeURIComponent(state.appIcon)}`;
 }
 
 function isAudioFile(f) {
@@ -697,7 +726,7 @@ function viewYoutube() {
         <button class="btn" data-action="yt-key-save">Save key</button>
       </div>`;
   return `
-    <div class="view-head"><span class="title">Watch &amp; listen · the embed below is YouTube's official player</span></div>
+    <div class="view-head"><span class="title">Official YouTube player</span></div>
     <div class="search-big">
       <input id="ytSearchInput" placeholder="Search YouTube…" value="${esc(state.ytQuery)}">
       <button class="btn primary" data-action="yt-search">${icon('search')}Search</button>
@@ -709,7 +738,8 @@ function viewYoutube() {
       <input id="ytLinkInput" placeholder="Or paste a YouTube link / video ID…">
       <button class="btn" data-action="yt-link">${icon('play')}Play link</button>
     </div>
-    <div class="yt-now">${icon('youtube')} <span id="ytNow">${player.current?.kind === 'youtube' ? 'Playing: ' + esc(itemTitle(player.current)) : 'Nothing from YouTube is playing.'}</span></div>`;
+    <div class="yt-now">${icon('youtube')} <span id="ytNow">${player.current?.kind === 'youtube' ? 'Playing: ' + esc(itemTitle(player.current)) : 'Nothing from YouTube is playing.'}</span></div>
+    ${isIOS() ? '<p class="ios-note">iPhone: YouTube videos pause when the screen locks or you switch apps. Imported songs and radio keep playing with the screen locked.</p>' : ''}`;
 }
 
 function viewFavorites() {
@@ -829,7 +859,13 @@ function viewCustomize() {
             <span>${s.label}</span>
           </button>`).join('')}
         </div>
-        <p class="hint">On iPhone / iPad: after picking a new icon, remove TuneBox from your Home Screen and add it again (Safari → Share → Add to Home Screen) so iOS uses the new artwork.</p>
+        <div class="icon-share">
+          <p class="hint">iPhone / iPad: iOS saves the Home Screen icon when the app is added and can't change an installed icon by itself. To apply this icon: delete TuneBox from your Home Screen, open this link in Safari, then Share → Add to Home Screen.</p>
+          <div class="linkcopy">
+            <input id="iconLinkInput" class="text" readonly value="${esc(iconShareLink())}" aria-label="Home Screen link for the selected icon">
+            <button class="btn" data-action="copy-icon-link">Copy link</button>
+          </div>
+        </div>
       </div>
     </div>`;
 }
@@ -1144,7 +1180,9 @@ async function handleViewAction(action, el, e = null) {
     }
     case 'ytplay': {
       player.playList([youtubeItem(findYtVideo(id))]);
-      render();
+      // Always show the player: especially on iPhone the video needs to be on-screen to start / be tapped.
+      if (state.view !== 'youtube') setView('youtube');
+      else render();
       break;
     }
     case 'ytfav': {
@@ -1233,6 +1271,19 @@ async function handleViewAction(action, el, e = null) {
       applyAppIcon(state.appIcon);
       render();
       toast('Icon updated.');
+      break;
+    }
+    case 'copy-icon-link': {
+      const inp = $('#iconLinkInput');
+      const url = inp?.value || iconShareLink();
+      try {
+        await navigator.clipboard.writeText(url);
+        toast('Link copied. Open it in Safari, then Add to Home Screen.');
+      } catch {
+        inp?.focus();
+        inp?.select();
+        toast('Link selected - copy it, then open it in Safari.');
+      }
       break;
     }
     case 'check-update':
@@ -1529,6 +1580,7 @@ function wirePlayerEvents() {
   });
   player.on('state', () => {
     setPlayIcon(player.playing);
+    if (player.playing) setPlaybackAudioSession();
     if ('mediaSession' in navigator) navigator.mediaSession.playbackState = player.playing ? 'playing' : 'paused';
     if (!$('#queuePanel').classList.contains('hidden')) renderQueue();
     if (state.view === 'radio') render();
@@ -1637,7 +1689,9 @@ async function init() {
   eq = new Equalizer(localEl);
   yt = new YTEngine($('#ytHost'));
   player = new Player({ localEl, radioEl, eq, yt });
+  applyUrlOverrides();
   applyCustomization();
+  setPlaybackAudioSession();
 
   state.tracks = await getAllTracks();
   state.playlists = await getAllPlaylists();

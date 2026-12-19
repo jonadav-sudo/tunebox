@@ -140,11 +140,15 @@ export class YTEngine {
       const opts = {
         width: '100%',
         height: '100%',
-        playerVars: { autoplay: 0, playsinline: 1, rel: 0, origin: location.origin },
+        playerVars: { autoplay: 1, playsinline: 1, rel: 0, origin: location.origin },
         events: {
           onReady: () => {
             this.ready = true;
-            if (this.pendingVideo) { this.player.loadVideoById(this.pendingVideo); this.pendingVideo = null; }
+            if (this.pendingVideo) {
+              this.player.loadVideoById(this.pendingVideo);
+              this.player.playVideo();
+              this.pendingVideo = null;
+            }
             resolve();
           },
           onStateChange: (e) => {
@@ -165,7 +169,10 @@ export class YTEngine {
   async load(videoId) {
     await this.ensure(videoId);
     if (!this.ready) { this.pendingVideo = videoId; return; }
-    this.player.loadVideoById(videoId);
+    let cur = '';
+    try { cur = this.player.getVideoData?.().video_id || ''; } catch { /* ignore */ }
+    if (cur !== videoId) this.player.loadVideoById(videoId);
+    this.player.playVideo();
   }
 
   play() { if (this.ready) this.player.playVideo(); }
