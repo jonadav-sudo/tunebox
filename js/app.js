@@ -61,7 +61,7 @@ let ytInlineTimer = null;
 
 const coverCache = new Map();
 const pendingLrc = new Map();
-const APP_VERSION = '1.3.1';
+const APP_VERSION = '1.3.2';
 
 let eq;
 let yt;
@@ -1437,10 +1437,11 @@ function syncEqRouting() {
 }
 
 function renderEqBands() {
+  const off = isIOS();
   $('#eqBands').innerHTML = BANDS.map((f, i) => `
     <div class="eq-band">
       <output>${eq.gains[i] > 0 ? '+' : ''}${eq.gains[i]}</output>
-      <input type="range" min="-12" max="12" step="1" value="${eq.gains[i]}" data-band="${i}" aria-label="${BAND_LABELS[i]} Hz">
+      <input type="range" min="-12" max="12" step="1" value="${eq.gains[i]}" data-band="${i}" aria-label="${BAND_LABELS[i]} Hz" ${off ? 'disabled' : ''}>
       <label>${BAND_LABELS[i]}</label>
     </div>`).join('');
   $$('#eqBands input[data-band]').forEach((inp) => {
@@ -1455,9 +1456,11 @@ function renderEqBands() {
 }
 
 function renderEqPresets() {
-  $('#eqPresets').innerHTML = Object.keys(PRESETS).map((n) => `<button data-preset="${n}" class="${eq.preset === n ? 'on' : ''}">${n}</button>`).join('');
+  const off = isIOS();
+  $('#eqPresets').innerHTML = Object.keys(PRESETS).map((n) => `<button data-preset="${n}" class="${eq.preset === n ? 'on' : ''}" ${off ? 'disabled' : ''}>${n}</button>`).join('');
   $$('#eqPresets [data-preset]').forEach((b) => {
     b.onclick = () => {
+      if (isIOS()) return;
       eq.applyPreset(b.dataset.preset);
       syncEqRouting();
       renderEqBands();
@@ -1470,7 +1473,18 @@ function openPanel(id) {
   for (const p of ['queuePanel', 'eqPanel', 'lyricsPanel']) $('#' + p).classList.toggle('hidden', p !== id);
   if (id === 'queuePanel') renderQueue();
   if (id === 'lyricsPanel') renderLyrics();
-  if (id === 'eqPanel') { renderEqBands(); renderEqPresets(); $('#eqEnabled').checked = eq.enabled; }
+  if (id === 'eqPanel') {
+    renderEqBands();
+    renderEqPresets();
+    $('#eqEnabled').checked = eq.enabled;
+    $('#eqEnabled').disabled = isIOS();
+    const hint = $('#eqHint');
+    if (hint) {
+      hint.textContent = isIOS()
+        ? 'The equalizer is switched off on iPhone and iPad so music keeps playing when you lock the screen or leave the app. It works on desktop and Android.'
+        : 'The equalizer applies to your local files. Radio streams and YouTube play outside it (browser limits).';
+    }
+  }
 }
 function closePanels() {
   for (const p of ['queuePanel', 'eqPanel', 'lyricsPanel']) $('#' + p).classList.add('hidden');
@@ -1691,7 +1705,6 @@ async function init() {
   player = new Player({ localEl, radioEl, eq, yt });
   applyUrlOverrides();
   applyCustomization();
-  setPlaybackAudioSession();
 
   state.tracks = await getAllTracks();
   state.playlists = await getAllPlaylists();

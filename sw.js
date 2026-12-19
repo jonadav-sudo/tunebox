@@ -1,6 +1,6 @@
 // TuneBox service worker - offline app shell with network-first updates.
 // Bump CACHE when you change app files.
-const CACHE = 'tunebox-v15';
+const CACHE = 'tunebox-v16';
 
 const ASSETS = [
   './',

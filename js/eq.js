@@ -22,6 +22,9 @@ export const PRESETS = {
   Night: [-4, -3, -2, 0, 2, 3, 2, 0, -2, -4],
 };
 
+const IS_IOS = /iP(hone|ad|od)/.test(navigator.userAgent)
+  || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
 export class Equalizer {
   constructor(audioEl) {
     this.audioEl = audioEl;
@@ -34,6 +37,9 @@ export class Equalizer {
     const saved = settings.get('eqGains', null);
     this.gains = Array.isArray(saved) && saved.length === BANDS.length ? saved : [...PRESETS.Flat];
     this.preset = settings.get('eqPreset', 'Flat');
+    // On iOS/iPadOS Web Audio is suspended in the background, which stops music
+    // when locking the screen. So the EQ is never routed through WebAudio there.
+    this.webAudio = !IS_IOS;
   }
 
   setAudioEl(el) { this.audioEl = el; }
@@ -48,7 +54,7 @@ export class Equalizer {
 
   /** Route the current <audio> element through the EQ (only if active). */
   ensure() {
-    if (!this.active) return;
+    if (!this.active || !this.webAudio) return;
     if (this.ctx) {
       if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
       return;
@@ -113,7 +119,7 @@ export class Equalizer {
   }
 
   apply() {
-    if (!this.active) return;
+    if (!this.active || !this.webAudio) return;
     if (!this.ctx) {
       this.ensure();
     } else {

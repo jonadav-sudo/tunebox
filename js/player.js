@@ -1,6 +1,9 @@
 // Playback engine: one queue across local files, radio streams and YouTube.
 import { settings } from './db.js';
 
+const IS_IOS = /iP(hone|ad|od)/.test(navigator.userAgent)
+  || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
 export function localItem(track) { return { kind: 'local', track }; }
 export function radioItem(station) { return { kind: 'radio', station }; }
 export function youtubeItem(v) { return { kind: 'youtube', videoId: v.videoId, title: v.title, channel: v.channel }; }
@@ -46,6 +49,7 @@ export class Player {
     this.sleepEnd = false;
     this.sleepTimer = null;
     this.fadeFactor = 1;
+    this._lastTime = 0;
 
     this.bindLocal(localEl);
     this.radio.addEventListener('error', () => {
@@ -67,12 +71,43 @@ export class Player {
   }
 
   bindLocal(el) {
-    el.addEventListener('timeupdate', () => this.emit('time'));
+    el.addEventListener('timeupdate', () => { this.onLocalTime(); this.emit('time'); });
     el.addEventListener('durationchange', () => this.emit('time'));
     el.addEventListener('ended', () => this.handleEnded());
     el.addEventListener('error', () => {
       if (this.current?.kind === 'local' && el.getAttribute('src') && el.error) this.emit('error', 'Could not play this file.');
     });
+  }
+
+  /* ---------- iOS standalone PWA background helpers ----------
+   * iOS tears down the background playback assertion when an <audio> element
+   * reaches its natural end in a home-screen PWA (WebKit #261858). To keep a
+   * queue running while locked, the element is looped and we advance manually
+   * shortly before the end (or if the loop wrapped first).
+   */
+  iosShouldLoopForNext() {
+    if (!IS_IOS || this.current?.kind !== 'local' || !this.queue.length) return false;
+    if (this.repeat === 'all' || this.repeat === 'one') return true;
+    return this.index < this.queue.length - 1;
+  }
+
+  updateIosLoop() {
+    if (!IS_IOS || !this.local) return;
+    try {
+      this.local.loop = this.current?.kind === 'local' && this.iosShouldLoopForNext();
+    } catch { /* ignore */ }
+  }
+
+  onLocalTime() {
+    if (!IS_IOS || this.current?.kind !== 'local') return;
+    const el = this.local;
+    const t = el.currentTime || 0;
+    const d = el.duration;
+    if (el.loop && isFinite(d) && d > 1.2) {
+      if (t >= d - 0.45) { this.next(true); return; }
+      if (this._lastTime > d - 1.5 && t < 0.6) { this.next(true); return; }
+    }
+    this._lastTime = t;
   }
 
   /**
@@ -127,7 +162,7 @@ export class Player {
     if (this.index >= 0) {
       this.loadCurrent();
       if (!autoplay) this.pause();
-    }
+    } else this.updateIosLoop();
   }
   enqueue(items) {
     const wasEmpty = !this.current;
@@ -136,7 +171,7 @@ export class Player {
     if (wasEmpty && this.queue.length) {
       this.index = 0;
       this.loadCurrent();
-    }
+    } else this.updateIosLoop();
   }
   playNextUp(items) {
     const at = Math.max(this.index + 1, 0);
@@ -145,7 +180,7 @@ export class Player {
     if (!this.current) {
       this.index = 0;
       this.loadCurrent();
-    }
+    } else this.updateIosLoop();
   }
   removeAt(i) {
     if (i < 0 || i >= this.queue.length) return;
@@ -159,12 +194,14 @@ export class Player {
         this.loadCurrent();
       }
     }
+    this.updateIosLoop();
     this.emit('queuechange');
   }
   clearQueue() {
     this.queue = [];
     this.index = -1;
     this.stop();
+    this.updateIosLoop();
     this.emit('queuechange');
   }
   moveUp(i) {
@@ -203,6 +240,8 @@ export class Player {
     this.playing = true;
     this.emit('state');
     this.emit('time');
+    this._lastTime = 0;
+    this.updateIosLoop();
   }
 
   play() {
@@ -252,6 +291,7 @@ export class Player {
   stop() {
     this.stopEngines();
     this.playing = false;
+    this.updateIosLoop();
     this.emit('state');
     this.emit('itemchange', null);
   }
@@ -336,6 +376,7 @@ export class Player {
   cycleRepeat() {
     this.repeat = this.repeat === 'off' ? 'all' : this.repeat === 'all' ? 'one' : 'off';
     settings.set('repeat', this.repeat);
+    this.updateIosLoop();
     this.emit('repeat', this.repeat);
   }
 
